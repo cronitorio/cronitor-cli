@@ -118,7 +118,7 @@ func buildFailureEvent(output, command, series string, exitCode int, runErr erro
 	return ev
 }
 
-var strictEnvAssignmentPattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*=[^;&|<>()` + "`" + `$\s]*$`)
+var strictEnvAssignmentPattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*=[^;&|<>()` + "`" + `$\s\\]*$`)
 
 const forbiddenProgramChars = "=;&|<>()`$\n\r"
 

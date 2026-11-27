@@ -319,6 +319,7 @@ func TestFailureEventCommandTag(t *testing.T) {
 		{"true;API_KEY=sk_live_123", "", true},
 		{"/usr/bin/true&&SECRET=hunter2", "", true},
 		{"--password=x", "", true},
+		{`API_KEY=foo\ SUPERSECRET psql`, "", true},
 	}
 	for _, tc := range cases {
 		ev := buildFailureEvent("", tc.command, "run-1", 1, nil, 1761706800)
