@@ -138,7 +138,7 @@ Examples:
 			return
 		}
 		if readJSONOutput(errorsJSON, errorsFormat) {
-			fmt.Println(FormatJSON(resp.Body))
+			fmt.Println(FormatJSON(lib.StripControlJSON(resp.Body)))
 			return
 		}
 
@@ -222,7 +222,7 @@ Examples:
 			return
 		}
 		if readJSONOutput(errorsJSON, errorsFormat) {
-			fmt.Println(FormatJSON(resp.Body))
+			fmt.Println(FormatJSON(lib.StripControlJSON(resp.Body)))
 			return
 		}
 		var detail lib.ErrorGroupDetail
@@ -272,7 +272,7 @@ Examples:
 				return
 			}
 			if readJSONOutput(errorsJSON, errorsFormat) {
-				fmt.Println(FormatJSON(resp.Body))
+				fmt.Println(FormatJSON(lib.StripControlJSON(resp.Body)))
 				return
 			}
 			var ev lib.ErrorEvent
@@ -305,7 +305,7 @@ Examples:
 			return
 		}
 		if readJSONOutput(errorsJSON, errorsFormat) {
-			fmt.Println(FormatJSON(resp.Body))
+			fmt.Println(FormatJSON(lib.StripControlJSON(resp.Body)))
 			return
 		}
 		var page lib.ErrorEventPage
@@ -347,7 +347,7 @@ Examples:
 			return
 		}
 		if readJSONOutput(errorsJSON, errorsFormat) {
-			fmt.Println(FormatJSON(resp.Body))
+			fmt.Println(FormatJSON(lib.StripControlJSON(resp.Body)))
 			return
 		}
 		var page lib.ErrorAppPage
