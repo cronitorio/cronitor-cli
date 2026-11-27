@@ -115,28 +115,6 @@ There are three ways to run sync:
 - Without root, sync prints one hint when system crontabs have jobs it could not check (`Run sync with sudo to include them`).
 - Windows scheduled-task sync asks about every task, as before. Its menu shows every option at once and lists the keys; `q`, Esc and Ctrl+C skip one task, Ctrl+D stops, and "don't ask again" is not offered because that flow cannot save it.
 
-#### Error capture with `exec`
-
-`cronitor exec` can also send a failing job's error to Cronitor. The flag is off by default and goes before the monitor key:
-
-```bash
-cronitor exec --capture-errors d3x0c1 python3 /path/to/job.py
-```
-
-- `--capture-errors`: when the command exits non-zero, send one exception event in addition to the fail ping. If the output contains a Python traceback or a Node.js stack trace, the event carries its exception type, message and stack frames (the last traceback in the output wins). Otherwise the type is `ExitStatus` and the message is the last non-empty output line. The event is tagged with the monitor key, the run's series, the exit code, the command program name (basename of the first non-assignment token only, never raw arguments), and the host, and includes the last 100 lines of output.
-
-It uses the ping API key (`CRONITOR_PING_API_KEY`, falling back to `CRONITOR_API_KEY`) and sends to `/api/envelope` on the telemetry host (`CRONITOR_PING_API_HOST`, default `cronitor.link`). Without a key it sends nothing. With `--no-stdout`, no output is sent and the exception event leaves out the output and the command tag. A failed send never changes the command's exit code, and after the command exits the CLI waits at most about 10 seconds for the request.
-
-Read them back with [`cronitor errors`](#errors).
-
-Applications can report their own errors instead. Cronitor accepts the Sentry envelope format, so any Sentry SDK works once configured with the `dsn` of an Error App (`cronitor errors apps --json`):
-
-```python
-import sentry_sdk
-
-sentry_sdk.init(dsn="<the dsn of your Error App>")
-```
-
 ### API Resources
 
 Manage Cronitor resources directly from the command line.
@@ -197,7 +175,7 @@ cronitor issue bulk --action delete --issues KEY1,KEY2   # Bulk actions
 
 #### Errors
 
-Error Apps, error groups, and events sent by `cronitor exec --capture-errors`, cronitor-python, or any Sentry SDK configured with a Cronitor Error App DSN.
+Error Apps, error groups, and events sent by cronitor-python or any Sentry SDK configured with a Cronitor Error App DSN.
 
 ```bash
 cronitor errors apps                                     # List Error Apps (--json prints DSNs)

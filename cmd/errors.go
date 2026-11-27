@@ -18,8 +18,7 @@ var errorsCmd = &cobra.Command{
 	Aliases: []string{"error"},
 	Short:   "Read Error Apps, error groups, and error events",
 	Long: `Read Error Apps, error groups, and error events received from
-'cronitor exec --capture-errors', cronitor-python, or any Sentry SDK
-configured with a Cronitor Error App DSN.
+cronitor-python or any Sentry SDK configured with a Cronitor Error App DSN.
 
 Error groups aggregate matching exceptions and capture_message events by
 fingerprint and are identified by an opaque key (err_<16 hex>). Error Apps

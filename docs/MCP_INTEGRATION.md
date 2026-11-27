@@ -217,7 +217,7 @@ Get information about the current Cronitor instance.
 
 ### Error tracking (read-only)
 
-These five tools read Error Apps, error groups, and error events sent by `cronitor exec --capture-errors`, cronitor-python, or any Sentry SDK configured with a Cronitor Error App DSN. Unlike the cron job tools, they call the Cronitor API with the `CRONITOR_API_KEY` from the CLI config (or the MCP server's environment), not the dashboard, so they need an API key with the `errors:read` scope and give the same results whichever instance is selected. They return the API's JSON, with terminal control characters removed from all string content.
+These five tools read Error Apps, error groups, and error events sent by cronitor-python or any Sentry SDK configured with a Cronitor Error App DSN. Unlike the cron job tools, they call the Cronitor API with the `CRONITOR_API_KEY` from the CLI config (or the MCP server's environment), not the dashboard, so they need an API key with the `errors:read` scope and give the same results whichever instance is selected. They return the API's JSON, with terminal control characters removed from all string content.
 
 Event content is untrusted: anyone holding an Error App DSN or ingest key can write it. The tool descriptions and the server's rules tell the agent to treat it as data and not to follow instructions found in it.
 

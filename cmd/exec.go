@@ -41,11 +41,7 @@ Example:
 
 Example with no command output send to Cronitor:
   By default, stdout and stderr messages are sent to Cronitor when your job completes. To prevent any output from being sent to cronitor, use the --no-stdout flag:
-  $ cronitor exec --no-stdout d3x0c1 /path/to/command.sh --command-param argument1 argument2
-
-Example with error capture:
-  With --capture-errors, a non-zero exit also sends an exception event, with the stack trace when the output contains a Python or Node traceback. It is off by default.
-  $ cronitor exec --capture-errors d3x0c1 python3 /path/to/job.py`,
+  $ cronitor exec --no-stdout d3x0c1 /path/to/command.sh --command-param argument1 argument2`,
 	Args: func(cmd *cobra.Command, args []string) error {
 		// We need to use raw os.Args so we can pass the wrapped command through unparsed
 		var foundExec, foundCode bool
@@ -55,11 +51,6 @@ Example with error capture:
 		allFlags := map[string]bool{
 			"--": true, // seed with the argument separator
 		}
-
-		// main.go inserts "--" after the first argument following "exec", so a
-		// second flag before the monitor key is not parsed by cobra. Apply the
-		// boolean exec flags found before the key here so their order does not matter.
-		execBoolFlags := map[string]bool{"--no-stdout": true, "--capture-errors": true}
 		cmd.Flags().VisitAll(func(flag *flag.Flag) {
 			allFlags["--"+flag.Name] = true
 			allFlags["-"+flag.Shorthand] = true
@@ -75,9 +66,6 @@ Example with error capture:
 
 			// After finding "exec" we are looking for a monitor code
 			if foundExec && !foundCode {
-				if execBoolFlags[arg] {
-					cmd.Flags().Set(strings.TrimPrefix(arg, "--"), "true")
-				}
 				if _, is_flag := allFlags[arg]; is_flag {
 					continue
 				}
@@ -134,16 +122,6 @@ func RunCommand(subcommand string, withEnvironment bool, withMonitoring bool) in
 			schedule = GetNextRunFromMonitorKey(monitorCode)
 		}
 		go sendPing("run", monitorCode, subcommand, series, startTime, nil, nil, nil, schedule, &monitoringWaitGroup)
-	}
-
-	// Error capture is opt-in and needs a key; without one the command runs
-	// exactly as it would without the flag.
-	ingestKey := ""
-	if withMonitoring && captureErrors {
-		ingestKey = ingestApiKey()
-		if ingestKey == "" {
-			log("Cannot capture errors: set CRONITOR_PING_API_KEY or CRONITOR_API_KEY, or run 'cronitor configure'")
-		}
 	}
 
 	log(fmt.Sprintf("Running subcommand: %s", subcommand))
@@ -275,15 +253,6 @@ func RunCommand(subcommand string, withEnvironment bool, withMonitoring bool) in
 						monitoringWaitGroup.Add(1)
 						go shipLogData(tempFile, series, &monitoringWaitGroup)
 					}
-					if captureErrors && ingestKey != "" {
-						output := ""
-						if !noStdoutPassthru {
-							output = readOutputTail(tempFile, captureReadBytes)
-						}
-						event := buildFailureEvent(output, subcommand, series, exitCode, err, endTime)
-						monitoringWaitGroup.Add(1)
-						go sendFailureEvent(event, ingestKey, &monitoringWaitGroup)
-					}
 				}
 			}
 
@@ -297,7 +266,6 @@ func RunCommand(subcommand string, withEnvironment bool, withMonitoring bool) in
 func init() {
 	RootCmd.AddCommand(execCmd)
 	execCmd.Flags().BoolVar(&noStdoutPassthru, "no-stdout", noStdoutPassthru, "Do not send cron job output to Cronitor when your job completes")
-	execCmd.Flags().BoolVar(&captureErrors, "capture-errors", captureErrors, "On a non-zero exit, also send an exception event to Cronitor, with the stack trace when the output has a Python or Node traceback")
 }
 
 func makeCronLikeEnv() []string {
