@@ -33,6 +33,18 @@ type Crontab struct {
 	TimezoneLocationName    *TimezoneLocationName `json:"timezone,omitempty"`
 	Shell                   string                `json:"-"`
 	UsesSixFieldExpressions bool                  `json:"-"`
+	WriteMode               WriteMode             `json:"-"`
+	ShimShellPath           string                `json:"-"`
+	RealShell               string                `json:"-"`
+	BlockNewShim            bool                  `json:"-"`
+	RewriteShimToExec       bool                  `json:"-"`
+	ConvertExec             bool                  `json:"-"` // sync --format=short
+	original                string                // the text Parse read
+}
+
+// Original returns the crontab text as Parse read it.
+func (c Crontab) Original() string {
+	return c.original
 }
 
 // isExampleCronLine checks if a line contains obvious placeholder/example text
@@ -110,6 +122,7 @@ func (c *Crontab) Parse(noAutoDiscover bool) (error, int) {
 	if len(c.Lines) > 0 {
 		panic("Cannot read into non-empty crontab struct")
 	}
+	c.original = strings.Join(lines, "\n")
 
 	var autoDiscoverLine *Line
 	var name string
@@ -177,6 +190,8 @@ func (c *Crontab) Parse(noAutoDiscover bool) (error, int) {
 				c.TimezoneLocationName = &TimezoneLocationName{splitExport[1]}
 			} else if splitExport[0] == "SHELL" {
 				c.Shell = splitExport[1]
+			} else if key, val, ok := strings.Cut(splitLine[0], "="); ok && key == RealShellEnv {
+				c.RealShell = val
 			}
 		} else if splitLineLen > 0 && strings.HasPrefix(splitLine[0], "@") {
 			// Handling for special cron @keyword
@@ -195,6 +210,14 @@ func (c *Crontab) Parse(noAutoDiscover bool) (error, int) {
 			}
 		}
 
+		// Raw command text, quote characters included. strings.Fields is only used to
+		// find the schedule prefix; it splits inside quotes and cannot round-trip
+		// a wrapped complex command.
+		var rawCommand string
+		if cronExpression != "" {
+			rawCommand = skipWSFields(fullLine, len(strings.Fields(cronExpression)))
+		}
+
 		// Try to determine if the command begins with a "run as" user designation. This is required for system-level crontabs.
 		// Basically, just see if the first word of the command is a valid user name. This is how vixie cron does it.
 		// https://github.com/rhuitl/uClinux/blob/master/user/vixie-cron/entry.c#L224
@@ -203,6 +226,7 @@ func (c *Crontab) Parse(noAutoDiscover bool) (error, int) {
 			if _, err := strconv.Atoi(strings.TrimSpace(string(idOrError))); err == nil {
 				runAs = command[0]
 				command = command[1:]
+				rawCommand = skipWSFields(rawCommand, 1)
 			}
 		}
 
@@ -219,20 +243,41 @@ func (c *Crontab) Parse(noAutoDiscover bool) (error, int) {
 			Crontab:        c.lightweightCopy(),
 		}
 
-		// If this job is already being wrapped by the Cronitor client, read current code.
-		// Expects a wrapped command to look like: cronitor exec d3x0 /path/to/cmd.sh
-		if len(command) > 1 && strings.HasSuffix(command[0], "cronitor") && command[1] == "exec" {
-			line.Code = command[2]
-			command = command[3:]
+		if code, unwrapped, prefix, noStdout, ok := unwrapCronitorExec(rawCommand); ok {
+			line.Code = code
+			line.CommandToRun = unwrapped
+			line.wrapPrefix = prefix
+			line.Integration = IntegrationExec
+			if strings.HasPrefix(rawCommand, prefix) {
+				line.rawTail = strings.TrimLeft(rawCommand[len(prefix):], " \t")
+			}
+			if noStdout {
+				line.Mon.NoStdoutPassthru = true
+			}
+		} else if key, rest, ok := ParseMonitorMarker(rawCommand); ok {
+			line.Code = key
+			line.shimSettings, line.CommandToRun = SplitShimSettings(rest)
+			for _, s := range line.shimSettings {
+				if s == "CRONITOR_NO_STDOUT=1" {
+					line.Mon.NoStdoutPassthru = true
+				}
+			}
+			line.marker = markerPrefix(rawCommand)
+			line.rawTail = rawCommand[len(line.marker)+len(key):]
+			line.Integration = IntegrationShim
+		} else {
+			line.CommandToRun = strings.Join(command, " ")
+			line.rawTail = rawCommand
+
+			// If the command appears to be quoted (starts and ends with quotes), unquote it
+			if strings.HasPrefix(line.CommandToRun, "\"") && strings.HasSuffix(line.CommandToRun, "\"") {
+				line.CommandToRun = strings.Trim(line.CommandToRun, "\"")
+				line.CommandToRun = strings.Replace(line.CommandToRun, "\\\"", "\"", -1)
+			}
 		}
 
-		line.CommandToRun = strings.Join(command, " ")
-
-		// If the command appears to be quoted (starts and ends with quotes), unquote it
-		if strings.HasPrefix(line.CommandToRun, "\"") && strings.HasSuffix(line.CommandToRun, "\"") {
-			line.CommandToRun = strings.Trim(line.CommandToRun, "\"")
-			line.CommandToRun = strings.Replace(line.CommandToRun, "\\\"", "\"", -1)
-		}
+		line.rawCommand = rawCommand
+		line.parsedCommand = line.CommandToRun
 
 		if line.IsAutoDiscoverCommand() {
 			autoDiscoverLine = &line
@@ -255,13 +300,17 @@ func (c *Crontab) Parse(noAutoDiscover bool) (error, int) {
 		c.Lines = append(c.Lines, createAutoDiscoverLine(c))
 	}
 
+	if IsShimShellPath(c.Shell) {
+		c.Shell = c.RealShell // "" when the crontab had no SHELL line before sync
+	}
+
 	return nil, 0
 }
 
 func (c Crontab) Write() string {
 	var cl []string
-	for _, line := range c.Lines {
-		cl = append(cl, line.Write())
+	for _, line := range c.linesForWrite() {
+		cl = append(cl, line.writeUsing(c))
 	}
 
 	result := strings.Join(cl, "\n")
@@ -422,6 +471,13 @@ type Line struct {
 	Ignored        bool
 	Mon            Monitor
 	Crontab        Crontab
+	wrapPrefix     string   // cronitor prefix through the key, from parse
+	rawCommand     string   // exact command field from the file, after any run-as user
+	parsedCommand  string   // CommandToRun as parsed; a different value means it was edited
+	rawTail        string   // shim: bytes after the key, including the separator; otherwise the job text
+	marker         string   // shim: CRONITOR= or MONITORIO=, as parsed
+	shimSettings   []string // shim: CRONITOR_ENV=... words after the key
+	Integration    string   `json:"-"`
 }
 
 func (l Line) IsMonitorable() bool {
@@ -452,10 +508,14 @@ func (l Line) IsMetaCronJob() bool {
 }
 
 func (l Line) CommandIsComplex() bool {
-	return strings.Contains(l.CommandToRun, ";") || strings.Contains(l.CommandToRun, "|") || strings.Contains(l.CommandToRun, "&&") || strings.Contains(l.CommandToRun, "||")
+	return commandIsComplex(l.CommandToRun)
 }
 
 func (l Line) Write() string {
+	return l.writeUsing(l.Crontab)
+}
+
+func (l Line) writeUsing(c Crontab) string {
 	var outputLines []string
 	var lineParts []string
 
@@ -476,47 +536,104 @@ func (l Line) Write() string {
 		} else {
 			lineParts = append(lineParts, l.FullLine)
 		}
-	} else {
-		// If this line is marked as a comment, ensure it is commented out in the crontab
-		if l.IsComment {
-			lineParts = append(lineParts, "#")
-		}
-
-		lineParts = append(lineParts, l.CronExpression)
-
-		if !l.Crontab.IsUserCrontab {
-			lineParts = append(lineParts, l.RunAs)
-		}
-
-		if code := l.GetCode(); code != "" {
-			lineParts = append(lineParts, "cronitor")
-
-			// Add the --env flag if environment is set
-			if env := viper.GetString("CRONITOR_ENV"); env != "" {
-				lineParts = append(lineParts, "--env")
-				lineParts = append(lineParts, env)
-			}
-
-			if l.Mon.NoStdoutPassthru {
-				lineParts = append(lineParts, "--no-stdout")
-			}
-			lineParts = append(lineParts, "exec")
-			lineParts = append(lineParts, code)
-
-			if len(l.CommandToRun) > 0 {
-				if l.CommandIsComplex() {
-					lineParts = append(lineParts, "\""+strings.Replace(l.CommandToRun, "\"", "\\\"", -1)+"\"")
-				} else {
-					lineParts = append(lineParts, l.CommandToRun)
-				}
-			}
-		} else {
-			lineParts = append(lineParts, l.CommandToRun)
-		}
+		outputLines = append(outputLines, strings.TrimSpace(strings.Join(lineParts, " ")))
+		return strings.Join(outputLines, "\n")
 	}
 
-	outputLines = append(outputLines, strings.TrimSpace(strings.Replace(strings.Join(lineParts, " "), "  ", " ", -1)))
+	// If this line is marked as a comment, ensure it is commented out in the crontab
+	if l.IsComment {
+		lineParts = append(lineParts, "#")
+	}
+
+	lineParts = append(lineParts, l.CronExpression)
+
+	if !c.IsUserCrontab && l.RunAs != "" {
+		lineParts = append(lineParts, l.RunAs)
+	}
+
+	code := l.GetCode()
+	style := ""
+	if code != "" {
+		style = l.renderIntegration(c)
+	}
+	if l.wrapPrefix != "" && code != "" && style != IntegrationShim {
+		prefix := insertSyncFlags(replacePrefixKey(l.wrapPrefix, code), l.Mon.NoStdoutPassthru)
+		lineParts = append(lineParts, prefix)
+		if raw, ok := l.rawJob(); ok {
+			lineParts = append(lineParts, raw)
+		} else if len(l.CommandToRun) > 0 {
+			lineParts = append(lineParts, formatWrappedCommand(l.CommandToRun))
+		}
+		outputLines = append(outputLines, strings.TrimSpace(strings.Join(lineParts, " ")))
+		return strings.Join(outputLines, "\n")
+	}
+
+	if l.Integration == IntegrationShim && code == "" {
+		lineParts = append(lineParts, shimJob(l))
+		outputLines = append(outputLines, strings.Join(lineParts, " "))
+		return strings.Join(outputLines, "\n")
+	}
+
+	if code != "" && style == IntegrationShim {
+		prefix := strings.Join(lineParts, " ")
+		outputLines = append(outputLines, strings.TrimSpace(prefix)+" "+formatShimCommand(l, code))
+		return strings.Join(outputLines, "\n")
+	}
+
+	if code != "" && style == IntegrationExec {
+		lineParts = append(lineParts, "cronitor")
+
+		// Root flags belong before the subcommand. --no-stdout is local to exec.
+		flags := settingFlags(l.shimSettings)
+		lineParts = append(lineParts, flags...)
+		if env := viper.GetString("CRONITOR_ENV"); env != "" && !containsString(flags, "--env") {
+			lineParts = append(lineParts, "--env")
+			lineParts = append(lineParts, env)
+		}
+		lineParts = append(lineParts, "exec")
+		// Sync replaces Mon, so a marker line's own setting must count too.
+		if l.Mon.NoStdoutPassthru || containsString(l.shimSettings, "CRONITOR_NO_STDOUT=1") {
+			lineParts = append(lineParts, "--no-stdout")
+		}
+		lineParts = append(lineParts, code)
+
+		if l.Integration == IntegrationShim {
+			if cmd := shimExecCommand(l); cmd != "" {
+				lineParts = append(lineParts, cmd)
+			}
+		} else {
+			command := l.CommandToRun
+			if raw, ok := l.rawJob(); ok {
+				command = raw
+			}
+			if len(command) > 0 {
+				// Quoted as one shell word when complex, so the outer shell does not
+				// eat pipes and lists.
+				lineParts = append(lineParts, formatWrappedCommand(command))
+			}
+		}
+		outputLines = append(outputLines, strings.TrimSpace(strings.Join(lineParts, " ")))
+		return strings.Join(outputLines, "\n")
+	}
+
+	// A wrapped tail can be quoted for the wrap, so a line that loses its wrap
+	// uses CommandToRun. An unwrapped line keeps its bytes.
+	command := l.CommandToRun
+	if raw, ok := l.rawJob(); ok && l.wrapPrefix == "" {
+		command = raw
+	}
+	lineParts = append(lineParts, command)
+	outputLines = append(outputLines, strings.TrimSpace(strings.Join(lineParts, " ")))
 	return strings.Join(outputLines, "\n")
+}
+
+// rawJob returns the command bytes from the file after any wrap prefix. ok is
+// false when the line was not parsed or CommandToRun was edited since.
+func (l Line) rawJob() (string, bool) {
+	if l.rawCommand == "" || l.CommandToRun != l.parsedCommand || !strings.HasPrefix(l.rawCommand, l.wrapPrefix) {
+		return "", false
+	}
+	return strings.TrimLeft(l.rawCommand[len(l.wrapPrefix):], " \t"), true
 }
 
 func (l Line) Key(CanonicalPath string) string {
@@ -536,6 +653,15 @@ func (l Line) Key(CanonicalPath string) string {
 	hostname, _ := os.Hostname()
 	data := []byte(fmt.Sprintf("%s-%s-%s-%s", hostname, CommandToRun, CronExpression, RunAs))
 	return fmt.Sprintf("%x", sha1.Sum(data))
+}
+
+// ApplyDiscoveredMonitor copies an API monitor onto the line the way discover does.
+func (l *Line) ApplyDiscoveredMonitor(updated Monitor) {
+	l.Mon = updated
+	l.Code = updated.Attributes.Code
+	if updated.Name != "" {
+		l.Name = updated.Name
+	}
 }
 
 func (l Line) GetCode() string {

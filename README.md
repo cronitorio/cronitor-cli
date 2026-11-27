@@ -64,10 +64,56 @@ Logout revokes this installation's credential and removes it locally. **Schedule
 | Command | Description |
 |---------|-------------|
 | `cronitor sync` | Sync cron jobs to Cronitor |
+| `cronitor sync --format=short` | Also convert `cronitor exec` lines to `CRONITOR=<key>` lines |
+| `cronitor sync --format=exec` | Write all lines as `cronitor exec` and restore your `SHELL` |
+| `cronitor sync --with-monitored` | Also ask about jobs that are already monitored, for example to rename them |
+| `cronitor sync --dry-run` | Show what Linux/macOS crontab sync would change, without sending or writing. Does not apply to `--file` or Windows scheduled tasks |
 | `cronitor exec <key> <cmd>` | Run a command with monitoring |
 | `cronitor list` | List all cron jobs |
 | `cronitor status` | View monitor status |
 | `cronitor dash` | Start the web dashboard |
+
+#### How `cronitor sync` changes a crontab
+
+On Linux and macOS, sync puts the monitor key in front of each job you monitor, and adds one line to the top of the crontab:
+
+```
+SHELL=/etc/cronitor/shell
+0 1 * * * CRONITOR=abc123 /usr/local/bin/backup.sh
+```
+
+- A `CRONITOR=<key> <command>` line runs exactly like `cronitor exec <key> <command>`. `/etc/cronitor/shell` is a small script that cron starts every line with. For a line that starts with `CRONITOR=<key>`, it runs `cronitor exec`. Every other line runs in `/bin/sh`, as before.
+- If the crontab already had a `SHELL=` line, sync keeps that shell as `CRONITOR_SHELL=` (for example `CRONITOR_SHELL=/bin/zsh`), and jobs keep running in it.
+- Sync installs the script in `/etc/cronitor/` as root, or in `~/.cronitor/` otherwise.
+- If the `cronitor` binary is missing, marked jobs still run, without monitoring.
+- `MONITORIO=<key>` works the same as `CRONITOR=<key>`.
+- Sync leaves existing `cronitor exec` lines as they are. `--format=short` converts them. These flags move to settings on the line: `--no-stdout` (`CRONITOR_NO_STDOUT=1`), `--env` (`CRONITOR_ENV`), `--api-key` (`CRONITOR_API_KEY`), `--ping-api-key` (`CRONITOR_PING_API_KEY`) and `--hostname` (`CRONITOR_HOSTNAME`). A line with any other flag stays `cronitor exec`.
+
+  ```
+  0 1 * * * CRONITOR=abc123 CRONITOR_ENV=staging CRONITOR_NO_STDOUT=1 /usr/local/bin/backup.sh
+  ```
+- A `CRONITOR=<key>` line works only in a crontab that sync has changed. To add monitoring by hand to any other crontab, script or task, use `cronitor exec <key> <cmd>`.
+- To go back, run `cronitor sync --format=exec`.
+- Windows scheduled tasks always use `cronitor exec`.
+
+#### Running `cronitor sync` again
+
+There are three ways to run sync:
+
+| Command | Asks about | Picks up schedule and timezone changes | Monitors new jobs |
+| --- | --- | --- | --- |
+| `cronitor sync` | new jobs only | yes | the ones you choose |
+| `cronitor sync --with-monitored` | every job (to rename one) | yes | the ones you choose |
+| `cronitor sync --auto` | nothing | yes | **all of them** |
+
+- Run plain `cronitor sync` again whenever you add jobs or change a schedule. It shows one summary with each change (for example `L3  Nightly backup: schedule 0 2 * * * → 30 3 * * *`) and asks once. If nothing changed, it asks nothing.
+- `--auto` is for scripts and pipelines. When you pass a single crontab file, it prints that crontab to stdout even if nothing changed. Once sync has read the file, a failure prints the original crontab and exits 1. A direct `| crontab -` pipe can still install an empty crontab if sync fails before it can read the file, for example when the file is missing or a flag is invalid. Capture the output first: `out=$(cronitor sync --auto file) && printf '%s\n' "$out" | crontab -`. Do not add `--silent` to that command: `--auto --silent` prints no crontab, so the pipe would install an empty one. It also monitors every new job, so it is not the way to pick up one schedule change.
+- If any crontab fails to apply, in any mode, sync exits 1.
+- For a monitored job, sync sends only what changed. Names, tags and alert lists set in Cronitor are kept; alert lists change only with `--notification-list` (omitting the flag keeps existing lists; new monitors get Cronitor's default). A `# Name:` comment is updated to the name in Cronitor.
+- If a monitor was deleted in Cronitor, sync warns and does not create it again. A hand-written `CRONITOR=new-key` line for a monitor that was never created gets the same warning; create the monitor first, or remove the key and let sync add it.
+- In the menu: Enter selects, `s` skips, and `q`, Esc, Ctrl+C or Ctrl+D quits. While typing a name, `s` and `q` type normally, Esc goes back, and Ctrl+C or Ctrl+D quits. If you quit with pending changes, sync shows the summary and asks whether to save. "Skip this job, don't ask again" adds `# cronitor: ignore` above the line; a monitored job keeps reporting to Cronitor.
+- Without root, sync prints one hint when system crontabs have jobs it could not check (`Run sync with sudo to include them`).
+- Windows scheduled-task sync asks about every task, as before. Its menu shows every option at once and lists the keys; `q`, Esc and Ctrl+C skip one task, Ctrl+D stops, and "don't ask again" is not offered because that flow cannot save it.
 
 #### Error and log capture with `exec`
 
@@ -390,6 +436,10 @@ It also has read-only `search_errors`, `get_error_group`, `get_error_event` and 
 For setup instructions, available tools, and configuration options, see the [MCP Integration Guide](docs/MCP_INTEGRATION.md).
 
 ## Uninstall CronitorCLI
-First, you will need to update any crontab files that were edited to include Cronitor to remove the reference to `cronitor exec MONITOR_KEY` that were added when you created monitors.
+First, run `cronitor sync --format=exec` for each crontab that sync changed. This removes the `SHELL=.../cronitor/shell` line (and `CRONITOR_SHELL=`, if any), restores your previous `SHELL`, and writes monitored jobs as `cronitor exec MONITOR_KEY ...`.
 
-Then, remove the cronitor executable from wherever it was installed. If you followed our default instructions it can be removed with `rm /usr/bin/cronitor`
+**Do not delete `/etc/cronitor/shell` while a crontab still has `SHELL=/etc/cronitor/shell`. If you do, no job in that crontab runs, including jobs without monitoring.**
+
+Then, update any crontab files that were edited to include Cronitor to remove the reference to `cronitor exec MONITOR_KEY` that were added when you created monitors.
+
+Then, remove `/etc/cronitor/shell` or `~/.cronitor/shell`, and remove the cronitor executable from wherever it was installed. If you followed our default instructions it can be removed with `rm /usr/bin/cronitor`
