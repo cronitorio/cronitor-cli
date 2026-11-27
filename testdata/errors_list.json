@@ -5,37 +5,71 @@
   "total_count": 5,
   "data": [
     {
-      "group": "a95936e78b4b51bf4abdbb64d45624ca804c2f4a",
+      "key": "err_a95936e78b4b51bf",
+      "app": {"key": "app_0123456789abcdef", "name": "Billing API"},
       "title": "JSONDecodeError: Expecting value: line 1 column 1 (char 0) while reading the upstream export",
       "culprit": "jobs.nightly in fetch_rows",
-      "exception_type": "JSONDecodeError",
+      "type": "JSONDecodeError",
       "level": "error",
-      "levels": ["error"],
-      "environment": "production",
-      "count": 42,
+      "fingerprint": "a95936e78b4b51bf4abdbb64d45624ca",
       "first_seen": "2026-10-27T03:00:12.123456Z",
       "last_seen": "2026-10-29T03:02:00.654321Z",
-      "monitors": [
-        {"key": "nightly-job", "name": "Nightly job"},
-        {"key": "hourly-sync", "name": "Hourly sync"}
-      ],
-      "services": [],
-      "last_event_id": "cd3dc8b6cffb41e4163dcbd857ca87da"
+      "event_count": 42,
+      "first_release": "2026.10.27",
+      "last_release": "2026.10.28",
+      "last_event_id": "cd3dc8b6cffb41e4163dcbd857ca87da",
+      "environments": [
+        {
+          "key": "production",
+          "name": "Production",
+          "status": "open",
+          "first_seen": "2026-10-27T03:00:12.123456Z",
+          "last_seen": "2026-10-29T03:02:00.654321Z",
+          "event_count": 40,
+          "resolved_at": null,
+          "ignored_at": null,
+          "regressed_at": null
+        },
+        {
+          "key": "staging",
+          "name": "Staging",
+          "status": "resolved",
+          "first_seen": "2026-10-27T03:00:12.123456Z",
+          "last_seen": "2026-10-28T12:00:00.000000Z",
+          "event_count": 2,
+          "resolved_at": "2026-10-28T13:00:00.000000Z",
+          "ignored_at": null,
+          "regressed_at": null
+        }
+      ]
     },
     {
-      "group": "c83435e089f9a622426baf8445c2b1205865172a",
+      "key": "err_c83435e089f9a622",
+      "app": {"key": "app_fedcba9876543210", "name": "Worker Jobs"},
       "title": "ExitStatus: Killed",
       "culprit": "",
-      "exception_type": "ExitStatus",
+      "type": "ExitStatus",
       "level": "fatal",
-      "levels": ["fatal", "error"],
-      "environment": "production",
-      "count": 3,
+      "fingerprint": "c83435e089f9a622426baf8445c2b120",
       "first_seen": "2026-10-20T11:00:00.000000Z",
       "last_seen": "2026-10-28T23:05:00.000000Z",
-      "monitors": [],
-      "services": [{"key": "billing-api", "name": "Billing API"}],
-      "last_event_id": "68a9e49bbc88c02083a062a78ab3bf30"
+      "event_count": 3,
+      "first_release": "",
+      "last_release": "",
+      "last_event_id": "68a9e49bbc88c02083a062a78ab3bf30",
+      "environments": [
+        {
+          "key": "production",
+          "name": "Production",
+          "status": "open",
+          "first_seen": "2026-10-20T11:00:00.000000Z",
+          "last_seen": "2026-10-28T23:05:00.000000Z",
+          "event_count": 3,
+          "resolved_at": null,
+          "ignored_at": null,
+          "regressed_at": null
+        }
+      ]
     }
   ]
 }

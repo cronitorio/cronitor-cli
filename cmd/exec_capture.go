@@ -4,32 +4,28 @@ import (
 	"bytes"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/cronitorio/cronitor-cli/lib"
+	"github.com/kballard/go-shellquote"
 	"github.com/spf13/viper"
 )
 
-// Error and log capture for `cronitor exec --capture-errors / --ship-logs`.
-// Both send Sentry-format envelopes to {ping host}/api/envelope. Nothing
-// here may change the wrapped command's exit code or block its output.
+// Error capture for `cronitor exec --capture-errors`.
+// Sends Sentry-format envelopes to {ping host}/api/envelope. Nothing here
+// may change the wrapped command's exit code or block its output.
 
 var captureErrors bool
-var shipLogs bool
 
 const (
-	captureReadBytes    = 256 * 1024 // read at most this much of the output to build an event
-	captureTailLines    = 100
-	captureTailBytes    = 16 * 1024
-	maxTagValue         = 200
-	logBatchLines       = 100
-	logBatchInterval    = time.Second
-	logDrainTimeout     = 10 * time.Second
-	maxLogLineBytes     = 64 * 1024 // a longer run without a newline is shipped as one line
-	maxQueuedLogBatches = 100
+	captureReadBytes = 256 * 1024 // read at most this much of the output to build an event
+	captureTailLines = 100
+	captureTailBytes = 16 * 1024
+	maxTagValue      = 200
 )
 
 // ingestHost is the host pings go to, so envelopes follow
@@ -84,9 +80,8 @@ func readOutputTail(tempFile *os.File, max int64) string {
 
 // buildFailureEvent turns a failed run into an exception event: the last
 // Python or Node traceback in the output when there is one, otherwise
-// ExitStatus with the last non-empty output line. The command tag has the
-// configured keys and remembered secrets redacted, and is left out with
-// --no-stdout.
+// ExitStatus with the last non-empty output line. The command tag carries
+// only the program basename (omitted with --no-stdout).
 func buildFailureEvent(output, command, series string, exitCode int, runErr error, endTime float64) *lib.Event {
 	var ev *lib.Event
 	if parsed, ok := lib.ParseTraceback(output); ok {
@@ -114,13 +109,55 @@ func buildFailureEvent(output, command, series string, exitCode int, runErr erro
 		"host":             lib.TruncateChars(host, maxTagValue),
 	}
 	if !noStdoutPassthru {
-		// Redact before truncating so a secret at the cut is not left half there.
-		ev.Tags["command"] = lib.TruncateChars(redactSecrets(command), maxTagValue)
+		if prog := commandProgramName(command); prog != "" {
+			ev.Tags["command"] = prog
+		}
 	}
 	if tail := outputTail(output); tail != "" {
 		ev.Extra = map[string]interface{}{"output_tail": tail}
 	}
 	return ev
+}
+
+// commandProgramName returns the basename of the first token of command
+// that is not a NAME=value environment assignment, or "" if command cannot
+// be split or has no such token.
+func commandProgramName(command string) string {
+	tokens, err := shellquote.Split(command)
+	if err != nil {
+		return ""
+	}
+	for _, tok := range tokens {
+		if tok == "" || isEnvAssignment(tok) {
+			continue
+		}
+		base := filepath.Base(tok)
+		if base == "" || base == "." || base == ".." || base == string(filepath.Separator) {
+			return ""
+		}
+		return lib.TruncateChars(base, maxTagValue)
+	}
+	return ""
+}
+
+func isEnvAssignment(tok string) bool {
+	eq := strings.IndexByte(tok, '=')
+	if eq <= 0 {
+		return false
+	}
+	name := tok[:eq]
+	for i := 0; i < len(name); i++ {
+		c := name[i]
+		isAlpha := (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c == '_'
+		isDigit := c >= '0' && c <= '9'
+		if i == 0 && !isAlpha {
+			return false
+		}
+		if i > 0 && !isAlpha && !isDigit {
+			return false
+		}
+	}
+	return true
 }
 
 func outputTail(output string) string {
@@ -155,182 +192,5 @@ func sendFailureEvent(ev *lib.Event, apiKey string, wg *sync.WaitGroup) {
 	log(fmt.Sprintf("Sending exception event %s to %s/api/envelope", ev.EventID, ingestHost()))
 	if err := sendEnvelope(env, apiKey); err != nil {
 		log(err.Error())
-	}
-}
-
-// logShipper is an io.Writer that splits command output into lines and
-// ships them as log records in batches of logBatchLines, or every
-// logBatchInterval. Write never blocks on the network: batches queue for a
-// single sender goroutine and are dropped if the queue is full.
-type logShipper struct {
-	mu        sync.Mutex
-	partial   []byte
-	pending   []lib.LogRecord
-	lineNo    int
-	lastStamp time.Time // every record gets a later timestamp than the one before, so cursor paging never skips a line
-	attrs     map[string]lib.LogAttribute
-	closed    bool
-	dropped   int
-	failed    int
-	batches   chan []lib.LogRecord
-	stopTimer chan struct{}
-	done      chan struct{}
-	send      func([]lib.LogRecord) error
-}
-
-func newLogShipper(send func([]lib.LogRecord) error, attrs map[string]lib.LogAttribute) *logShipper {
-	s := &logShipper{
-		attrs:     attrs,
-		batches:   make(chan []lib.LogRecord, maxQueuedLogBatches),
-		stopTimer: make(chan struct{}),
-		done:      make(chan struct{}),
-		send:      send,
-	}
-	go s.flushEveryInterval()
-	go s.sendBatches()
-	return s
-}
-
-// newExecLogShipper ships to the ingest host, bound to the current run.
-func newExecLogShipper(apiKey, series string) *logShipper {
-	attrs := map[string]lib.LogAttribute{
-		"cronitor.monitor": lib.StringAttribute(monitorCode),
-		"cronitor.series":  lib.StringAttribute(series),
-		"server.address":   lib.StringAttribute(effectiveHostname()),
-	}
-	if env := viper.GetString(varEnv); env != "" {
-		attrs["sentry.environment"] = lib.StringAttribute(env)
-	}
-	return newLogShipper(func(batch []lib.LogRecord) error {
-		env, err := lib.NewLogEnvelope(batch, Version)
-		if err != nil {
-			return err
-		}
-		return sendEnvelope(env, apiKey)
-	}, attrs)
-}
-
-func (s *logShipper) Write(p []byte) (int, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.closed {
-		return len(p), nil
-	}
-	now := time.Now()
-	s.partial = append(s.partial, p...)
-	for {
-		i := bytes.IndexByte(s.partial, '\n')
-		if i < 0 {
-			break
-		}
-		s.addLineLocked(string(s.partial[:i]), now)
-		s.partial = s.partial[i+1:]
-	}
-	if len(s.partial) > maxLogLineBytes {
-		s.addLineLocked(string(s.partial), now)
-		s.partial = nil
-	}
-	return len(p), nil
-}
-
-// addLineLocked numbers every line, including blank ones, so the "line"
-// attribute matches the output; blank lines are not shipped.
-func (s *logShipper) addLineLocked(line string, now time.Time) {
-	line = strings.TrimRight(line, "\r")
-	s.lineNo++
-	if strings.TrimSpace(line) == "" {
-		return
-	}
-	if !now.After(s.lastStamp) {
-		now = s.lastStamp.Add(time.Microsecond)
-	}
-	s.lastStamp = now
-	attrs := make(map[string]lib.LogAttribute, len(s.attrs)+1)
-	for k, v := range s.attrs {
-		attrs[k] = v
-	}
-	attrs["line"] = lib.IntAttribute(s.lineNo)
-	s.pending = append(s.pending, lib.NewLogRecord(line, lib.LogLevelForLine(line), now, Version, attrs))
-	if len(s.pending) >= logBatchLines {
-		s.flushLocked()
-	}
-}
-
-func (s *logShipper) flushLocked() {
-	if len(s.pending) == 0 {
-		return
-	}
-	batch := s.pending
-	s.pending = nil
-	select {
-	case s.batches <- batch:
-	default:
-		s.dropped += len(batch)
-	}
-}
-
-func (s *logShipper) flushEveryInterval() {
-	ticker := time.NewTicker(logBatchInterval)
-	defer ticker.Stop()
-	for {
-		select {
-		case <-ticker.C:
-			s.mu.Lock()
-			if !s.closed {
-				s.flushLocked()
-			}
-			s.mu.Unlock()
-		case <-s.stopTimer:
-			return
-		}
-	}
-}
-
-func (s *logShipper) sendBatches() {
-	defer close(s.done)
-	for batch := range s.batches {
-		if err := s.send(batch); err != nil {
-			s.mu.Lock()
-			s.failed++
-			first := s.failed == 1
-			s.mu.Unlock()
-			if first {
-				log("Could not ship logs: " + err.Error())
-			}
-		}
-	}
-}
-
-// Close flushes the trailing partial line and pending records, then waits
-// up to logDrainTimeout for queued batches to send.
-func (s *logShipper) Close() {
-	s.mu.Lock()
-	if s.closed {
-		s.mu.Unlock()
-		return
-	}
-	if len(s.partial) > 0 {
-		s.addLineLocked(string(s.partial), time.Now())
-		s.partial = nil
-	}
-	s.flushLocked()
-	s.closed = true
-	close(s.stopTimer)
-	close(s.batches)
-	s.mu.Unlock()
-
-	select {
-	case <-s.done:
-	case <-time.After(logDrainTimeout):
-		log("Stopped waiting for log batches to send")
-	}
-
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.dropped > 0 {
-		log(fmt.Sprintf("Dropped %d log lines because the send queue was full", s.dropped))
-	}
-	if s.failed > 1 {
-		log(fmt.Sprintf("%d log batches could not be sent", s.failed))
 	}
 }

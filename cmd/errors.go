@@ -16,23 +16,25 @@ import (
 var errorsCmd = &cobra.Command{
 	Use:     "errors",
 	Aliases: []string{"error"},
-	Short:   "Read error groups and error events",
-	Long: `Read the errors Cronitor has received from 'cronitor exec --capture-errors',
-cronitor-python, or any Sentry SDK that sends to a Cronitor DSN.
+	Short:   "Read Error Apps, error groups, and error events",
+	Long: `Read Error Apps, error groups, and error events received from
+'cronitor exec --capture-errors', cronitor-python, or any Sentry SDK
+configured with a Cronitor Error App DSN.
 
-Events with the same fingerprint form an error group, identified by a
-40-character hex id. Tables show its first 12 characters; 'get' and
-'events' need the full id, which --json prints.
+Error groups aggregate matching exceptions and capture_message events by
+fingerprint and are identified by an opaque key (err_<16 hex>). Error Apps
+are identified by app_<16 hex>.
 
-Needs an API key with the monitor:read scope.
+Needs an API key with the errors:read scope.
 
 Examples:
+  cronitor errors apps
   cronitor errors list
-  cronitor errors list --monitor nightly-job --since 24h
-  cronitor errors list --level fatal --level error --order-by -count
-  cronitor errors get <group>
-  cronitor errors events <group>
-  cronitor errors events <group> <event_id>`,
+  cronitor errors list --app app_0123456789abcdef --since 24h
+  cronitor errors list --status open --level error --order-by -event_count
+  cronitor errors get err_0123456789abcdef
+  cronitor errors events err_0123456789abcdef
+  cronitor errors events err_0123456789abcdef <event_id>`,
 	Run: func(cmd *cobra.Command, args []string) {
 		cmd.Help()
 	},
@@ -41,11 +43,11 @@ Examples:
 var (
 	errorsJSON   bool
 	errorsFormat string
-	// list and events filters
+	// list, events, and apps filters
+	errorsApp      string
 	errorsEnv      string
-	errorsMonitor  string
-	errorsService  string
-	errorsLevels   []string
+	errorsStatus   string
+	errorsLevel    string
 	errorsSince    string
 	errorsStart    string
 	errorsEnd      string
@@ -53,18 +55,17 @@ var (
 	errorsOrderBy  string
 	errorsPage     int
 	errorsPageSize int
-	errorsSeries   string
-	errorsBefore   string
+	errorsCursor   string
 	errorsLimit    int
 )
 
 func resetErrorsFlags() {
 	errorsJSON = false
 	errorsFormat = ""
+	errorsApp = ""
 	errorsEnv = ""
-	errorsMonitor = ""
-	errorsService = ""
-	errorsLevels = nil
+	errorsStatus = ""
+	errorsLevel = ""
 	errorsSince = ""
 	errorsStart = ""
 	errorsEnd = ""
@@ -72,8 +73,7 @@ func resetErrorsFlags() {
 	errorsOrderBy = ""
 	errorsPage = 1
 	errorsPageSize = 0
-	errorsSeries = ""
-	errorsBefore = ""
+	errorsCursor = ""
 	errorsLimit = 0
 }
 
@@ -90,16 +90,17 @@ var errorsListCmd = &cobra.Command{
 	Short: "List error groups",
 	Long: `List error groups, most recently seen first.
 
---env filters by environment key. --since takes a duration (30m, 24h, 7d,
-2w) and sends start=now minus that duration. --start and --end take unix
-seconds or an ISO 8601 time.
+--app filters by Error App key (app_<16 hex>). --env filters by environment
+key or name. --status filters by open, resolved, or ignored. --since takes a
+duration (30m, 24h, 7d, 2w) and sends start=now minus that duration. --start
+and --end take unix seconds or an ISO 8601 time.
 
 Examples:
   cronitor errors list
   cronitor errors list --env production --since 7d
-  cronitor errors list --monitor nightly-job
-  cronitor errors list --service billing-api --level fatal --level error
-  cronitor errors list -q JSONDecodeError --order-by -count
+  cronitor errors list --app app_0123456789abcdef --status open
+  cronitor errors list --level fatal --order-by -event_count
+  cronitor errors list -q JSONDecodeError --order-by -event_count
   cronitor errors list --page 2 --page-size 100
   cronitor errors list --json`,
 	Args: cobra.NoArgs,
@@ -110,10 +111,10 @@ Examples:
 			return
 		}
 		q := lib.ErrorGroupQuery{
+			App:      errorsApp,
 			Env:      errorsEnv,
-			Monitor:  errorsMonitor,
-			Service:  errorsService,
-			Levels:   errorsLevels,
+			Status:   errorsStatus,
+			Level:    errorsLevel,
 			Start:    start,
 			End:      errorsEnd,
 			Search:   errorsSearch,
@@ -151,15 +152,15 @@ func init() {
 	resetErrorsFlags()
 
 	f := errorsListCmd.Flags()
-	f.StringVar(&errorsEnv, "env", "", "Filter by environment key")
-	f.StringVar(&errorsMonitor, "monitor", "", "Filter by job monitor key or code")
-	f.StringVar(&errorsService, "service", "", "Filter by service monitor key or code")
-	f.StringSliceVar(&errorsLevels, "level", nil, "Filter by level: fatal, error, warning, info, debug (repeatable or comma-separated)")
+	f.StringVar(&errorsApp, "app", "", "Filter by Error App key (app_<16 hex>)")
+	f.StringVar(&errorsEnv, "env", "", "Filter by environment key or name")
+	f.StringVar(&errorsStatus, "status", "", "Filter by status: open, resolved, ignored")
+	f.StringVar(&errorsLevel, "level", "", "Filter by level: fatal, error, warning, info, debug")
 	f.StringVar(&errorsSince, "since", "", "Only groups seen in this long: 30m, 24h, 7d, 2w (sets start)")
 	f.StringVar(&errorsStart, "start", "", "Range start: unix seconds or ISO 8601")
 	f.StringVar(&errorsEnd, "end", "", "Range end: unix seconds or ISO 8601")
-	f.StringVarP(&errorsSearch, "search", "q", "", "Search titles and culprits")
-	f.StringVar(&errorsOrderBy, "order-by", "", "Sort: -last_seen (default), last_seen, -count, count, -first_seen, first_seen")
+	f.StringVarP(&errorsSearch, "search", "q", "", "Search title, culprit, type, or key")
+	f.StringVar(&errorsOrderBy, "order-by", "", "Sort: -last_seen (default), last_seen, -first_seen, first_seen, -event_count, event_count")
 	f.IntVar(&errorsPage, "page", 1, "Page number")
 	f.IntVar(&errorsPageSize, "page-size", 0, "Groups per page (default 50, max 200)")
 }
@@ -169,17 +170,17 @@ func renderErrorGroupTable(page lib.ErrorGroupPage, now time.Time) string {
 		return mutedStyle.Render("No error groups found")
 	}
 	table := &UITable{
-		Headers: []string{"GROUP", "LEVEL", "COUNT", "LAST SEEN", "TITLE", "MONITORS", "SERVICES"},
+		Headers: []string{"KEY", "APP", "STATUS", "LEVEL", "EVENTS", "LAST SEEN", "TITLE"},
 	}
 	for _, g := range page.Data {
 		table.Rows = append(table.Rows, []string{
-			shortGroupID(g.Group),
+			g.Key,
+			dashIfEmpty(appDisplayName(g.App)),
+			groupStatusSummary(g.Environments),
 			styleLevel(g.Level, g.Level),
-			fmt.Sprintf("%d", g.Count),
+			fmt.Sprintf("%d", g.EventCount),
 			relativeTime(g.LastSeen, now),
 			truncateRunes(g.Title, 40),
-			refKeys(g.Monitors),
-			refKeys(g.Services),
 		})
 	}
 	output := table.Render()
@@ -192,23 +193,22 @@ func renderErrorGroupTable(page lib.ErrorGroupPage, now time.Time) string {
 
 // --- GET ---
 var errorsGetCmd = &cobra.Command{
-	Use:   "get <group>",
+	Use:   "get <key>",
 	Short: "Show an error group and its latest event",
-	Long: `Show an error group: a summary, its hourly counts for the last 24 hours, and
-the latest event with its stack trace, oldest frame first. Library frames
-are marked [lib].
+	Long: `Show an error group: metadata, per-environment statuses, its hourly counts
+for the last 24 hours, and the latest event with its stack trace (oldest
+frame first, library frames marked [lib]) or message details.
 
-<group> is the full 40-character hex id; 'cronitor errors list --json'
-prints it.
+<key> is the error group key (err_<16 hex>).
 
 Examples:
-  cronitor errors get <group>
-  cronitor errors get <group> --json`,
+  cronitor errors get err_0123456789abcdef
+  cronitor errors get err_0123456789abcdef --json`,
 	Args: cobra.ExactArgs(1),
 	Run: func(cmd *cobra.Command, args []string) {
-		group := errorGroupArg(args[0])
+		key := errorGroupArg(args[0])
 		client := lib.NewAPIClient(dev, log)
-		resp, err := client.GET(lib.ErrorGroupPath(group), nil)
+		resp, err := client.GET(lib.ErrorGroupPath(key), nil)
 		if err != nil {
 			failAndExit(fmt.Sprintf("Failed to get error group: %s", err))
 			return
@@ -232,24 +232,24 @@ Examples:
 
 // --- EVENTS ---
 var errorsEventsCmd = &cobra.Command{
-	Use:   "events <group> [event_id]",
+	Use:   "events <key> [event_id]",
 	Short: "List a group's events, or show one event",
 	Long: `Without an event id, list the events in an error group, newest first. When
-there are more, the footer prints a cursor to pass to --before. --env
-filters by environment key.
+there are more, the footer prints a cursor to pass to --cursor. --env filters
+by environment key or name, and --app filters by Error App key.
 
-With an event id, show that event with its stack trace, breadcrumb count and
-tags.
+With an event id, show that event with its stack trace or message, breadcrumb
+count, tags, and extra data.
 
 Examples:
-  cronitor errors events <group>
-  cronitor errors events <group> --monitor nightly-job --limit 20
-  cronitor errors events <group> --before 2026-10-28T23:10:05.000001Z
-  cronitor errors events <group> <event_id>
-  cronitor errors events <group> <event_id> --json`,
+  cronitor errors events err_0123456789abcdef
+  cronitor errors events err_0123456789abcdef --env production --limit 20
+  cronitor errors events err_0123456789abcdef --cursor 1761693005000001:7ed21b04c0dcde1c638e5c8480ad0026
+  cronitor errors events err_0123456789abcdef <event_id>
+  cronitor errors events err_0123456789abcdef <event_id> --json`,
 	Args: cobra.RangeArgs(1, 2),
 	Run: func(cmd *cobra.Command, args []string) {
-		group := errorGroupArg(args[0])
+		key := errorGroupArg(args[0])
 		client := lib.NewAPIClient(dev, log)
 
 		if len(args) == 2 {
@@ -258,7 +258,7 @@ Examples:
 				failAndExit(err.Error())
 				return
 			}
-			resp, err := client.GET(lib.ErrorEventPath(group, eventID), nil)
+			resp, err := client.GET(lib.ErrorEventPath(key, eventID), nil)
 			if err != nil {
 				failAndExit(fmt.Sprintf("Failed to get error event: %s", err))
 				return
@@ -281,14 +281,12 @@ Examples:
 		}
 
 		q := lib.ErrorEventQuery{
-			Env:     errorsEnv,
-			Monitor: errorsMonitor,
-			Service: errorsService,
-			Series:  errorsSeries,
-			Before:  errorsBefore,
-			Limit:   errorsLimit,
+			Env:    errorsEnv,
+			App:    errorsApp,
+			Cursor: errorsCursor,
+			Limit:  errorsLimit,
 		}
-		resp, err := client.GET(lib.ErrorEventsPath(group), q.Params())
+		resp, err := client.GET(lib.ErrorEventsPath(key), q.Params())
 		if err != nil {
 			failAndExit(fmt.Sprintf("Failed to list error events: %s", err))
 			return
@@ -310,34 +308,99 @@ Examples:
 	},
 }
 
+// --- APPS ---
+var errorsAppsCmd = &cobra.Command{
+	Use:   "apps",
+	Short: "List Error Apps",
+	Long: `List Error Apps configured for your organization.
+
+DSNs contain an ingest key, so they are omitted from the table; pass --json
+(or --format json) to print full DSNs.
+
+Examples:
+  cronitor errors apps
+  cronitor errors apps --page 2 --page-size 50
+  cronitor errors apps --json`,
+	Args: cobra.NoArgs,
+	Run: func(cmd *cobra.Command, args []string) {
+		q := lib.ErrorAppQuery{
+			Page:     errorsPage,
+			PageSize: errorsPageSize,
+		}
+		client := lib.NewAPIClient(dev, log)
+		resp, err := client.GET(lib.ErrorAppsPath, q.Params())
+		if err != nil {
+			failAndExit(fmt.Sprintf("Failed to list error apps: %s", err))
+			return
+		}
+		if !resp.IsSuccess() {
+			failReadAPI(resp)
+			return
+		}
+		if readJSONOutput(errorsJSON, errorsFormat) {
+			fmt.Println(FormatJSON(resp.Body))
+			return
+		}
+		var page lib.ErrorAppPage
+		if err := decodeForDisplay(resp.Body, &page); err != nil {
+			failAndExit(fmt.Sprintf("Failed to parse response: %s", err))
+			return
+		}
+		fmt.Println(renderErrorAppTable(page))
+	},
+}
+
+func renderErrorAppTable(page lib.ErrorAppPage) string {
+	if len(page.Data) == 0 {
+		return mutedStyle.Render("No error apps found")
+	}
+	table := &UITable{
+		Headers: []string{"KEY", "NAME", "CREATED", "UPDATED"},
+	}
+	for _, app := range page.Data {
+		table.Rows = append(table.Rows, []string{
+			app.Key,
+			dashIfEmpty(app.Name),
+			displayStamp(app.Created),
+			displayStamp(app.Updated),
+		})
+	}
+	output := table.Render()
+	if page.TotalCount > 0 {
+		output += "\n" + mutedStyle.Render(fmt.Sprintf("Showing page %d of %d • %d error apps total",
+			page.Page, page.PageCount, page.TotalCount))
+	}
+	return output
+}
+
 func init() {
 	errorsCmd.AddCommand(errorsGetCmd)
 	errorsCmd.AddCommand(errorsEventsCmd)
+	errorsCmd.AddCommand(errorsAppsCmd)
 
-	f := errorsEventsCmd.Flags()
-	f.StringVar(&errorsEnv, "env", "", "Filter by environment key")
-	f.StringVar(&errorsMonitor, "monitor", "", "Filter by job monitor key or code")
-	f.StringVar(&errorsService, "service", "", "Filter by service monitor key or code")
-	f.StringVar(&errorsSeries, "series", "", "Filter by run series")
-	f.StringVar(&errorsBefore, "before", "", "Cursor: events before this time (unix seconds or ISO 8601, or a printed next: value)")
-	f.IntVar(&errorsLimit, "limit", 0, "Events to return (default 50, max 200)")
+	ef := errorsEventsCmd.Flags()
+	ef.StringVar(&errorsEnv, "env", "", "Filter by environment key or name")
+	ef.StringVar(&errorsApp, "app", "", "Filter by Error App key (app_<16 hex>)")
+	ef.StringVar(&errorsCursor, "cursor", "", "Pagination cursor from next_cursor")
+	ef.IntVar(&errorsLimit, "limit", 0, "Events to return (default 50, max 200)")
+
+	af := errorsAppsCmd.Flags()
+	af.IntVar(&errorsPage, "page", 1, "Page number")
+	af.IntVar(&errorsPageSize, "page-size", 0, "Apps per page (default 50, max 200)")
 }
 
-// errorGroupArg validates a group id argument and exits when it is not a
-// full id.
+// errorGroupArg validates an error group key argument and exits if invalid.
 func errorGroupArg(arg string) string {
-	group, err := lib.NormalizeErrorGroupID(arg)
+	key, err := lib.NormalizeErrorGroupID(arg)
 	if err != nil {
-		failAndExit(err.Error() + ". Tables show the first 12 characters; 'cronitor errors list --json' prints full ids")
+		failAndExit(err.Error())
 		return ""
 	}
-	return group
+	return key
 }
 
-// --- shared by the errors and logs commands ---
-
 // readCommandPreRun checks for an API key and a valid --format before any
-// errors or logs subcommand runs.
+// errors subcommand runs.
 func readCommandPreRun(format *string) func(cmd *cobra.Command, args []string) error {
 	return func(cmd *cobra.Command, args []string) error {
 		if len(viper.GetString(varApiKey)) < 10 {
@@ -367,8 +430,7 @@ func readAPIStart(since, start string) (string, error) {
 }
 
 // decodeForDisplay decodes a read API response to print, with terminal
-// controls stripped from every string in it, the event payload included:
-// anyone with the telemetry key can write events.
+// controls stripped from every string in it, the event payload included.
 func decodeForDisplay(body []byte, v interface{}) error {
 	return json.Unmarshal(lib.StripControlJSON(body), v)
 }
@@ -376,7 +438,7 @@ func decodeForDisplay(body []byte, v interface{}) error {
 func failReadAPI(resp *lib.APIResponse) {
 	msg := fmt.Sprintf("API Error (%d): %s", resp.StatusCode, resp.ParseError())
 	if resp.StatusCode == 403 {
-		msg += " (errors and logs need an API key with the monitor:read scope)"
+		msg += " (errors commands need an API key with the errors:read scope)"
 	}
 	failAndExit(msg)
 }
@@ -393,19 +455,33 @@ func styleLevel(level, text string) string {
 	return text
 }
 
-func shortGroupID(group string) string {
-	if len(group) > 12 {
-		return group[:12]
+func appDisplayName(app lib.ResourceRef) string {
+	if app.Name != "" {
+		return app.Name
 	}
-	return group
+	return app.Key
 }
 
-func refKeys(refs []lib.ResourceRef) string {
-	keys := make([]string, 0, len(refs))
-	for _, r := range refs {
-		keys = append(keys, r.Key)
+func groupStatusSummary(envs []lib.ErrorGroupEnvironment) string {
+	if len(envs) == 0 {
+		return "-"
 	}
-	return strings.Join(keys, ",")
+	first := envs[0].Status
+	allSame := true
+	for _, e := range envs[1:] {
+		if e.Status != first {
+			allSame = false
+			break
+		}
+	}
+	if allSame {
+		return first
+	}
+	parts := make([]string, 0, len(envs))
+	for _, e := range envs {
+		parts = append(parts, e.Key+":"+e.Status)
+	}
+	return strings.Join(parts, ", ")
 }
 
 // truncateRunes shortens s to at most n characters, ending with "…".
@@ -417,7 +493,7 @@ func truncateRunes(s string, n int) string {
 	return string(runes[:n-1]) + "…"
 }
 
-// parseAPITime parses a read API timestamp (ISO 8601 UTC, microseconds).
+// parseAPITime parses a read API timestamp (ISO 8601 UTC).
 func parseAPITime(stamp string) (time.Time, bool) {
 	for _, layout := range []string{time.RFC3339Nano, "2006-01-02T15:04:05.999999", "2006-01-02 15:04:05.999999Z07:00"} {
 		if t, err := time.Parse(layout, stamp); err == nil {

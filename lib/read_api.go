@@ -1,7 +1,6 @@
 package lib
 
 import (
-	"bytes"
 	"encoding/json"
 	"fmt"
 	"net/url"
@@ -11,39 +10,69 @@ import (
 	"time"
 )
 
-// Read API for error groups, error events and log records: GET /api/errors
-// and GET /api/logs. These read what exec --capture-errors/--ship-logs,
-// cronitor-python and Sentry SDKs sent. The cronitor errors and cronitor
-// logs commands and the MCP tools share these types and query builders.
+// Read API for Error Apps, error groups, and error events: GET /api/error-apps
+// and GET /api/errors. The cronitor errors commands and the MCP tools share
+// these types and query builders.
 
-// ErrorGroupsPath and LogsPath are relative to APIBaseURL.
+// ErrorGroupsPath and ErrorAppsPath are relative to APIBaseURL.
 const (
 	ErrorGroupsPath = "/errors"
-	LogsPath        = "/logs"
+	ErrorAppsPath   = "/error-apps"
 )
 
-// ResourceRef names the monitor or service monitor a group, event or
-// record belongs to.
+// ResourceRef identifies a related resource such as an Error App or environment.
 type ResourceRef struct {
 	Key  string `json:"key"`
 	Name string `json:"name"`
 }
 
+// ErrorApp is one row of GET /api/error-apps.
+type ErrorApp struct {
+	Key     string `json:"key"`
+	Name    string `json:"name"`
+	DSN     string `json:"dsn"`
+	Created string `json:"created"`
+	Updated string `json:"updated"`
+}
+
+// ErrorAppPage is the GET /api/error-apps response.
+type ErrorAppPage struct {
+	Page       int        `json:"page"`
+	PageCount  int        `json:"page_count"`
+	PageSize   int        `json:"page_size"`
+	TotalCount int        `json:"total_count"`
+	Data       []ErrorApp `json:"data"`
+}
+
+// ErrorGroupEnvironment holds per-environment status and counts for an error group.
+type ErrorGroupEnvironment struct {
+	Key         string  `json:"key"`
+	Name        string  `json:"name"`
+	Status      string  `json:"status"`
+	FirstSeen   string  `json:"first_seen"`
+	LastSeen    string  `json:"last_seen"`
+	EventCount  int64   `json:"event_count"`
+	ResolvedAt  *string `json:"resolved_at"`
+	IgnoredAt   *string `json:"ignored_at"`
+	RegressedAt *string `json:"regressed_at"`
+}
+
 // ErrorGroup is one row of GET /api/errors.
 type ErrorGroup struct {
-	Group         string        `json:"group"`
-	Title         string        `json:"title"`
-	Culprit       string        `json:"culprit"`
-	ExceptionType string        `json:"exception_type"`
-	Level         string        `json:"level"`
-	Levels        []string      `json:"levels"`
-	Environment   string        `json:"environment"`
-	Count         int64         `json:"count"`
-	FirstSeen     string        `json:"first_seen"`
-	LastSeen      string        `json:"last_seen"`
-	Monitors      []ResourceRef `json:"monitors"`
-	Services      []ResourceRef `json:"services"`
-	LastEventID   string        `json:"last_event_id"`
+	Key          string                  `json:"key"`
+	App          ResourceRef             `json:"app"`
+	Title        string                  `json:"title"`
+	Culprit      string                  `json:"culprit"`
+	Type         string                  `json:"type"`
+	Level        string                  `json:"level"`
+	Fingerprint  string                  `json:"fingerprint"`
+	FirstSeen    string                  `json:"first_seen"`
+	LastSeen     string                  `json:"last_seen"`
+	EventCount   int64                   `json:"event_count"`
+	FirstRelease string                  `json:"first_release"`
+	LastRelease  string                  `json:"last_release"`
+	LastEventID  string                  `json:"last_event_id"`
+	Environments []ErrorGroupEnvironment `json:"environments"`
 }
 
 // ErrorGroupPage is the GET /api/errors response.
@@ -57,23 +86,30 @@ type ErrorGroupPage struct {
 
 // SparklinePoint is one hourly bucket of a group's sparkline.
 type SparklinePoint struct {
-	Stamp string `json:"stamp"`
-	Count int64  `json:"count"`
+	Timestamp string `json:"timestamp"`
+	Count     int64  `json:"count"`
 }
 
-// ErrorGroupDetail is the GET /api/errors/{group} response: the group, 24
-// hourly counts (oldest first) and the latest event with its payload.
+// ErrorGroupDetail is the GET /api/errors/{key} response: the group, 24
+// hourly counts (oldest first), and the latest event with its payload.
 type ErrorGroupDetail struct {
 	ErrorGroup
 	Sparkline   []SparklinePoint `json:"sparkline"`
 	LatestEvent *ErrorEvent      `json:"latest_event"`
 }
 
+// EventException is the exception summary on an error event.
+type EventException struct {
+	Type   string `json:"type"`
+	Value  string `json:"value"`
+	Module string `json:"module"`
+}
+
 // EventUser is the user an error event was reported for.
 type EventUser struct {
-	ID    string `json:"id"`
-	Email string `json:"email"`
-	IP    string `json:"ip"`
+	ID        string `json:"id,omitempty"`
+	Email     string `json:"email,omitempty"`
+	IPAddress string `json:"ip_address,omitempty"`
 }
 
 // EventSDK is the SDK that sent an error event.
@@ -82,104 +118,73 @@ type EventSDK struct {
 	Version string `json:"version"`
 }
 
-// ErrorEvent is one error event. Payload, the normalized Sentry event, is
-// present on GET /api/errors/{group}/events/{event_id} and on a group's
+// ErrorEvent is one error event. Payload, the scrubbed Sentry event, is
+// present on GET /api/errors/{key}/events/{event_id} and on a group's
 // latest_event.
 type ErrorEvent struct {
-	EventID        string                 `json:"event_id"`
-	Group          string                 `json:"group"`
-	Stamp          string                 `json:"stamp"`
-	Level          string                 `json:"level"`
-	Platform       string                 `json:"platform"`
-	Title          string                 `json:"title"`
-	Message        string                 `json:"message"`
-	ExceptionType  string                 `json:"exception_type"`
-	ExceptionValue string                 `json:"exception_value"`
-	Culprit        string                 `json:"culprit"`
-	Transaction    string                 `json:"transaction"`
-	Logger         string                 `json:"logger"`
-	ServerName     string                 `json:"server_name"`
-	Release        string                 `json:"release"`
-	Environment    string                 `json:"environment"`
-	Monitor        *ResourceRef           `json:"monitor"`
-	Service        *ResourceRef           `json:"service"`
-	Series         string                 `json:"series"`
-	Handled        *bool                  `json:"handled"`
-	Tags           map[string]interface{} `json:"tags"`
-	User           *EventUser             `json:"user"`
-	SDK            *EventSDK              `json:"sdk"`
-	Client         json.RawMessage        `json:"client,omitempty"`
-	IP             string                 `json:"ip"`
-	Payload        json.RawMessage        `json:"payload,omitempty"`
+	EventID          string                 `json:"event_id"`
+	GroupKey         string                 `json:"group_key"`
+	App              ResourceRef            `json:"app"`
+	Environment      *ResourceRef           `json:"environment"`
+	Timestamp        string                 `json:"timestamp"`
+	Received         string                 `json:"received"`
+	Level            string                 `json:"level"`
+	Platform         string                 `json:"platform"`
+	Logger           string                 `json:"logger"`
+	Transaction      string                 `json:"transaction"`
+	ServerName       string                 `json:"server_name"`
+	Release          string                 `json:"release"`
+	Dist             string                 `json:"dist"`
+	Tag              string                 `json:"tag"`
+	Title            string                 `json:"title"`
+	Message          string                 `json:"message"`
+	Culprit          string                 `json:"culprit"`
+	Exception        *EventException        `json:"exception"`
+	Handled          *bool                  `json:"handled"`
+	Mechanism        string                 `json:"mechanism"`
+	Fingerprint      string                 `json:"fingerprint"`
+	FingerprintParts []string               `json:"fingerprint_parts"`
+	Tags             map[string]interface{} `json:"tags"`
+	Extra            map[string]interface{} `json:"extra"`
+	User             *EventUser             `json:"user"`
+	SDK              *EventSDK              `json:"sdk"`
+	Payload          json.RawMessage        `json:"payload,omitempty"`
 }
 
-// ErrorEventPage is the GET /api/errors/{group}/events response.
+// ErrorEventPage is the GET /api/errors/{key}/events response.
 type ErrorEventPage struct {
-	Data    []ErrorEvent `json:"data"`
-	HasMore bool         `json:"has_more"`
-	Next    Cursor       `json:"next"`
+	Data       []ErrorEvent `json:"data"`
+	NextCursor string       `json:"next_cursor"`
+	HasMore    bool         `json:"has_more"`
 }
 
-// LogEntry is one log record from GET /api/logs.
-type LogEntry struct {
-	Stamp          string                 `json:"stamp"`
-	Level          string                 `json:"level"`
-	SeverityNumber int                    `json:"severity_number"`
-	Body           string                 `json:"body"`
-	Template       string                 `json:"template"`
-	Logger         string                 `json:"logger"`
-	ServerName     string                 `json:"server_name"`
-	Release        string                 `json:"release"`
-	Environment    string                 `json:"environment"`
-	Monitor        *ResourceRef           `json:"monitor"`
-	Service        *ResourceRef           `json:"service"`
-	Series         string                 `json:"series"`
-	TraceID        string                 `json:"trace_id"`
-	SpanID         string                 `json:"span_id"`
-	Attributes     map[string]interface{} `json:"attributes"`
-	SDK            json.RawMessage        `json:"sdk,omitempty"`
-	Client         json.RawMessage        `json:"client,omitempty"`
+// ErrorAppQuery holds the pagination parameters of GET /api/error-apps.
+type ErrorAppQuery struct {
+	Page     int
+	PageSize int
 }
 
-// LogPage is the GET /api/logs response, newest record first.
-type LogPage struct {
-	Data    []LogEntry `json:"data"`
-	HasMore bool       `json:"has_more"`
-	Next    Cursor     `json:"next"`
-}
-
-// Cursor is the "next" value of a cursor-paged response, passed back as
-// before=. The API sends a string, a number of unix seconds, or null.
-type Cursor string
-
-func (c *Cursor) UnmarshalJSON(b []byte) error {
-	b = bytes.TrimSpace(b)
-	if bytes.Equal(b, []byte("null")) {
-		*c = ""
-		return nil
+// Params returns the query string parameters. Empty values are left out.
+func (q ErrorAppQuery) Params() map[string]string {
+	p := map[string]string{}
+	if q.Page > 1 {
+		p["page"] = strconv.Itoa(q.Page)
 	}
-	var s string
-	if err := json.Unmarshal(b, &s); err == nil {
-		*c = Cursor(s)
-		return nil
+	if q.PageSize > 0 {
+		p["pageSize"] = strconv.Itoa(q.PageSize)
 	}
-	var n json.Number
-	if err := json.Unmarshal(b, &n); err != nil {
-		return fmt.Errorf("cursor must be a string, number or null: %s", b)
-	}
-	*c = Cursor(n.String())
-	return nil
+	return p
 }
 
 // ErrorGroupQuery holds the filters of GET /api/errors.
 type ErrorGroupQuery struct {
-	Env      string
-	Monitor  string // job key or code
-	Service  string // service monitor key or code
-	Levels   []string
+	App      string // error app key (app_<16 hex>)
+	Env      string // environment key or name
+	Status   string // open, resolved, ignored
+	Level    string // fatal, error, warning, info, debug
 	Start    string // unix seconds or ISO 8601
 	End      string
-	Search   string // matches title and culprit
+	Search   string // matches title, culprit, type, or key
 	OrderBy  string
 	Page     int
 	PageSize int
@@ -188,18 +193,10 @@ type ErrorGroupQuery struct {
 // Params returns the query string parameters. Empty filters are left out.
 func (q ErrorGroupQuery) Params() map[string]string {
 	p := map[string]string{}
+	setParam(p, "app", q.App)
 	setParam(p, "env", q.Env)
-	setParam(p, "monitor", q.Monitor)
-	setParam(p, "service", q.Service)
-	var levels []string
-	for _, l := range q.Levels {
-		for _, part := range strings.Split(l, ",") {
-			if part = NormalizeErrorLevel(part); part != "" {
-				levels = append(levels, part)
-			}
-		}
-	}
-	setParam(p, "level", strings.Join(levels, ","))
+	setParam(p, "status", strings.ToLower(strings.TrimSpace(q.Status)))
+	setParam(p, "level", NormalizeErrorLevel(q.Level))
 	setParam(p, "start", q.Start)
 	setParam(p, "end", q.End)
 	setParam(p, "q", q.Search)
@@ -213,58 +210,20 @@ func (q ErrorGroupQuery) Params() map[string]string {
 	return p
 }
 
-// ErrorEventQuery holds the filters of GET /api/errors/{group}/events.
+// ErrorEventQuery holds the filters of GET /api/errors/{key}/events.
 type ErrorEventQuery struct {
-	Env     string
-	Monitor string
-	Service string
-	Series  string
-	Before  string // cursor: unix seconds or ISO time
-	Limit   int
+	Env    string
+	App    string
+	Cursor string
+	Limit  int
 }
 
 // Params returns the query string parameters. Empty filters are left out.
 func (q ErrorEventQuery) Params() map[string]string {
 	p := map[string]string{}
 	setParam(p, "env", q.Env)
-	setParam(p, "monitor", q.Monitor)
-	setParam(p, "service", q.Service)
-	setParam(p, "series", q.Series)
-	setParam(p, "before", q.Before)
-	if q.Limit > 0 {
-		p["limit"] = strconv.Itoa(q.Limit)
-	}
-	return p
-}
-
-// LogQuery holds the filters of GET /api/logs.
-type LogQuery struct {
-	Env     string
-	Monitor string
-	Service string
-	Series  string
-	Level   string // minimum level
-	Start   string
-	End     string
-	Search  string // whole tokens, all must match
-	TraceID string
-	Before  string
-	Limit   int
-}
-
-// Params returns the query string parameters. Empty filters are left out.
-func (q LogQuery) Params() map[string]string {
-	p := map[string]string{}
-	setParam(p, "env", q.Env)
-	setParam(p, "monitor", q.Monitor)
-	setParam(p, "service", q.Service)
-	setParam(p, "series", q.Series)
-	setParam(p, "level", NormalizeLogLevel(q.Level))
-	setParam(p, "start", q.Start)
-	setParam(p, "end", q.End)
-	setParam(p, "q", q.Search)
-	setParam(p, "trace_id", q.TraceID)
-	setParam(p, "before", q.Before)
+	setParam(p, "app", q.App)
+	setParam(p, "cursor", q.Cursor)
 	if q.Limit > 0 {
 		p["limit"] = strconv.Itoa(q.Limit)
 	}
@@ -287,42 +246,43 @@ func NormalizeErrorLevel(level string) string {
 	return level
 }
 
-// NormalizeLogLevel lower-cases a log level and accepts "warning" for
-// "warn", the spelling log records use.
-func NormalizeLogLevel(level string) string {
-	level = strings.ToLower(strings.TrimSpace(level))
-	if level == "warning" {
-		return "warn"
-	}
-	return level
-}
-
 // ErrorGroupPath is the path of one error group.
-func ErrorGroupPath(group string) string {
-	return ErrorGroupsPath + "/" + url.PathEscape(group)
+func ErrorGroupPath(key string) string {
+	return ErrorGroupsPath + "/" + url.PathEscape(key)
 }
 
 // ErrorEventsPath is the path of a group's event list.
-func ErrorEventsPath(group string) string {
-	return ErrorGroupPath(group) + "/events"
+func ErrorEventsPath(key string) string {
+	return ErrorGroupPath(key) + "/events"
 }
 
 // ErrorEventPath is the path of one event in a group.
-func ErrorEventPath(group, eventID string) string {
-	return ErrorEventsPath(group) + "/" + url.PathEscape(eventID)
+func ErrorEventPath(key, eventID string) string {
+	return ErrorEventsPath(key) + "/" + url.PathEscape(eventID)
 }
 
 var (
-	errorGroupIDPattern = regexp.MustCompile(`^[0-9a-f]{40}$`)
-	errorEventIDPattern = regexp.MustCompile(`^[0-9a-f]{32}$`)
+	errorGroupKeyPattern = regexp.MustCompile(`^err_[0-9a-f]{16}$`)
+	errorAppKeyPattern   = regexp.MustCompile(`^app_[0-9a-f]{16}$`)
+	errorEventIDPattern  = regexp.MustCompile(`^[0-9a-f]{32}$`)
 )
 
-// NormalizeErrorGroupID lower-cases a group id and checks that it is the
-// full 40-character hex id. The API does not resolve prefixes.
-func NormalizeErrorGroupID(id string) (string, error) {
-	norm := strings.ToLower(strings.TrimSpace(id))
-	if !errorGroupIDPattern.MatchString(norm) {
-		return "", fmt.Errorf("error group id must be the full 40-character hex id, got %q", id)
+// NormalizeErrorGroupID lower-cases an error group key and checks that it
+// matches err_<16 hex>.
+func NormalizeErrorGroupID(key string) (string, error) {
+	norm := strings.ToLower(strings.TrimSpace(key))
+	if !errorGroupKeyPattern.MatchString(norm) {
+		return "", fmt.Errorf("error group key must match err_<16 hex>, got %q", key)
+	}
+	return norm, nil
+}
+
+// NormalizeErrorAppID lower-cases an Error App key and checks that it
+// matches app_<16 hex>.
+func NormalizeErrorAppID(key string) (string, error) {
+	norm := strings.ToLower(strings.TrimSpace(key))
+	if !errorAppKeyPattern.MatchString(norm) {
+		return "", fmt.Errorf("error app key must match app_<16 hex>, got %q", key)
 	}
 	return norm, nil
 }

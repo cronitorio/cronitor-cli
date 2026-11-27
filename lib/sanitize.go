@@ -8,10 +8,9 @@ import (
 	"unicode/utf8"
 )
 
-// Error events and log records are written by whoever holds an account's
-// telemetry key, which is not secret: it is in every ping URL. Their text
-// is stripped of terminal controls before the CLI prints it or the MCP
-// server hands it to an agent.
+// Error events are written by whoever holds an account's ingest or
+// telemetry key. Their text is stripped of terminal controls before the
+// CLI prints it or the MCP server hands it to an agent.
 
 // StripControl removes terminal escape sequences (CSI, OSC, DCS and the
 // other ESC- and C1-introduced sequences) and every other C0 and C1

@@ -1,38 +1,49 @@
 {
   "event_id": "cd3dc8b6cffb41e4163dcbd857ca87da",
-  "group": "a95936e78b4b51bf4abdbb64d45624ca804c2f4a",
-  "stamp": "2026-10-29T03:02:00.654321Z",
+  "group_key": "err_a95936e78b4b51bf",
+  "app": {
+    "key": "app_0123456789abcdef",
+    "name": "Billing API"
+  },
+  "environment": {
+    "key": "production",
+    "name": "Production"
+  },
+  "timestamp": "2026-10-29T03:02:00.654321Z",
+  "received": "2026-10-29T03:02:01.000000Z",
   "level": "error",
   "platform": "python",
-  "title": "JSONDecodeError: Expecting value: line 1 column 1 (char 0)",
-  "message": "",
-  "exception_type": "JSONDecodeError",
-  "exception_value": "Expecting value: line 1 column 1 (char 0)",
-  "culprit": "jobs.nightly in fetch_rows",
-  "transaction": "",
   "logger": "",
+  "transaction": "",
   "server_name": "worker-1",
   "release": "2026.10.28",
-  "environment": "production",
-  "monitor": {
-    "key": "nightly-job",
-    "name": "Nightly job"
+  "dist": null,
+  "tag": null,
+  "title": "JSONDecodeError: Expecting value: line 1 column 1 (char 0)",
+  "message": "",
+  "culprit": "jobs.nightly in fetch_rows",
+  "exception": {
+    "type": "JSONDecodeError",
+    "value": "Expecting value: line 1 column 1 (char 0)",
+    "module": "json.decoder"
   },
-  "service": null,
-  "series": "run-123",
   "handled": false,
+  "mechanism": "cronitor.exec",
+  "fingerprint": "a95936e78b4b51bf4abdbb64d45624ca",
+  "fingerprint_parts": ["{{ default }}"],
   "tags": {
     "cronitor.monitor": "nightly-job",
     "exit_code": "1",
     "host": "worker-1"
+  },
+  "extra": {
+    "output_tail": "Traceback (most recent call last):"
   },
   "user": null,
   "sdk": {
     "name": "cronitor-cli",
     "version": "33.11"
   },
-  "client": "cronitor-cli/33.11",
-  "ip": "203.0.113.7",
   "payload": {
     "event_id": "cd3dc8b6cffb41e4163dcbd857ca87da",
     "platform": "python",

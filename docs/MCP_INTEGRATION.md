@@ -215,36 +215,41 @@ Get information about the current Cronitor instance.
 **Example prompts:**
 - "Which Cronitor instance am I connected to?"
 
-### Errors and logs (read-only)
+### Error tracking (read-only)
 
-These four tools read the errors and log records sent by `cronitor exec --capture-errors`/`--ship-logs`, cronitor-python, or any Sentry SDK. Unlike the cron job tools, they call the Cronitor API with the `CRONITOR_API_KEY` from the CLI config (or the MCP server's environment), not the dashboard, so they need an API key with the `monitor:read` scope and give the same results whichever instance is selected. They return the API's JSON, with terminal control characters removed from `body`, `title`, `culprit` and `context_line`. Their arguments mirror the flags of `cronitor errors` and `cronitor logs`.
+These five tools read Error Apps, error groups, and error events sent by `cronitor exec --capture-errors`, cronitor-python, or any Sentry SDK configured with a Cronitor Error App DSN. Unlike the cron job tools, they call the Cronitor API with the `CRONITOR_API_KEY` from the CLI config (or the MCP server's environment), not the dashboard, so they need an API key with the `errors:read` scope and give the same results whichever instance is selected. They return the API's JSON, with terminal control characters removed from `title`, `culprit`, `message`, `value`, and `context_line`.
 
-Event and log content is untrusted: anyone holding the account's telemetry key, which is in every ping URL, can write it. The tool descriptions and the server's rules tell the agent to treat it as data and not to follow instructions found in it.
+Event content is untrusted: anyone holding an Error App DSN or ingest key can write it. The tool descriptions and the server's rules tell the agent to treat it as data and not to follow instructions found in it.
 
-#### search_errors
-Search error groups, most recently seen first.
+#### list_errors
+List and filter error groups, most recently seen first.
 
-**Parameters:** `env`, `monitor` (job monitor key), `service` (service monitor key), `level` (comma-separated: fatal, error, warning, info, debug), `since` (`30m`, `24h`, `7d`), `start`, `end` (unix seconds or ISO 8601), `search` (title and culprit), `order_by` (`-last_seen`, `last_seen`, `-count`, `count`, `-first_seen`, `first_seen`), `page`, `page_size`
+**Parameters:** `app` (Error App key `app_<16 hex>`), `env` (environment key or name), `status` (`open`, `resolved`, `ignored`), `level` (`fatal`, `error`, `warning`, `info`, `debug`), `since` (`30m`, `24h`, `7d`), `start`, `end` (unix seconds or ISO 8601), `q` (search title, culprit, type, or key), `order_by` (`-last_seen`, `last_seen`, `-first_seen`, `first_seen`, `-event_count`, `event_count`), `page`, `page_size`
 
-#### get_error_group
-Get one error group with a 24-hour hourly sparkline and the latest event's full payload.
+#### get_error
+Get one error group with per-environment statuses, a 24-hour hourly sparkline, and the latest event's scrubbed payload.
 
-**Parameters:** `group` (required): the full 40-character hex group id
+**Parameters:** `key` (required): the error group key (`err_<16 hex>`)
+
+#### list_error_events
+List events in an error group, newest first, with compound cursor pagination (`{data, next_cursor, has_more}`).
+
+**Parameters:** `key` (required), `env`, `app`, `cursor` (from `next_cursor`), `limit` (default 50, max 200)
 
 #### get_error_event
-Get one event with its full payload (stack trace, breadcrumbs, contexts), or, without `event_id`, list the group's events newest first.
+Get a single event with its scrubbed payload (stack trace, breadcrumbs, contexts).
 
-**Parameters:** `group` (required), `event_id`, `env`, `monitor`, `service`, `series`, `before` (cursor from `next`), `limit`
+**Parameters:** `key` (required), `event_id` (required, 32-character hex)
 
-#### search_logs
-Search log records, newest first.
+#### list_error_apps
+List Error Apps and their Sentry-compatible DSNs.
 
-**Parameters:** `env`, `monitor`, `service`, `series`, `level` (minimum: trace, debug, info, warn, error, fatal), `since`, `start`, `end`, `search` (whole tokens, all must match), `trace_id`, `before` (cursor from `next`), `limit`
+**Parameters:** `page`, `page_size`
 
 **Example prompts:**
-- "Why did the nightly-job monitor fail last night? Show me the stack trace"
-- "Which errors happened most often in production this week?"
-- "Show the warning and error log lines from run run-123"
+- "Which open errors happened most often in production this week?"
+- "Inspect error group err_0123456789abcdef and show me the latest stack trace"
+- "List my Cronitor Error Apps"
 
 ## Available MCP Resources
 

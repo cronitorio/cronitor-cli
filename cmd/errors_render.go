@@ -13,7 +13,7 @@ import (
 
 // Rendering for cronitor errors get and cronitor errors events.
 
-// sentryPayload is the part of a normalized Sentry event that the CLI
+// sentryPayload is the part of a scrubbed Sentry event that the CLI
 // prints. exception, breadcrumbs and tags each come either as a list or
 // wrapped in {"values": [...]}; tags can also be an object.
 type sentryPayload struct {
@@ -60,14 +60,14 @@ func sentryValues[T any](raw json.RawMessage) []T {
 	return nil
 }
 
-const fieldLabelWidth = 14
+const fieldLabelWidth = 15
 
 type field struct {
 	label string
 	value string
 }
 
-// writeFields writes "  Label:       value" lines. Empty values are left out
+// writeFields writes "  Label:        value" lines. Empty values are left out
 // unless keepEmpty, which prints "-".
 func writeFields(sb *strings.Builder, fields []field, keepEmpty bool) {
 	for _, f := range fields {
@@ -89,36 +89,58 @@ func stampWithAgo(stamp string, now time.Time) string {
 	return fmt.Sprintf("%s (%s)", displayStamp(stamp), relativeTime(stamp, now))
 }
 
-func refKey(ref *lib.ResourceRef) string {
+func appWithKey(app lib.ResourceRef) string {
+	if app.Name != "" && app.Key != "" {
+		return fmt.Sprintf("%s (%s)", app.Name, app.Key)
+	}
+	return appDisplayName(app)
+}
+
+func envRefDisplay(ref *lib.ResourceRef) string {
 	if ref == nil {
 		return ""
 	}
-	return ref.Key
+	if ref.Key != "" {
+		return ref.Key
+	}
+	return ref.Name
 }
 
-func refKeyList(refs []lib.ResourceRef) string {
-	return strings.ReplaceAll(refKeys(refs), ",", ", ")
+func formatGroupEnvironments(envs []lib.ErrorGroupEnvironment) string {
+	if len(envs) == 0 {
+		return ""
+	}
+	parts := make([]string, 0, len(envs))
+	for _, e := range envs {
+		noun := "events"
+		if e.EventCount == 1 {
+			noun = "event"
+		}
+		parts = append(parts, fmt.Sprintf("%s (%s, %d %s)", e.Key, e.Status, e.EventCount, noun))
+	}
+	return strings.Join(parts, ", ")
 }
 
 func renderErrorGroupDetail(d lib.ErrorGroupDetail, now time.Time) string {
 	var sb strings.Builder
 	sb.WriteString(boldStyle.Render(d.Title) + "\n")
 
-	level := styleLevel(d.Level, d.Level)
-	if len(d.Levels) > 1 {
-		level += mutedStyle.Render(" (seen: " + strings.Join(d.Levels, ", ") + ")")
-	}
 	fields := []field{
-		{"Group", d.Group},
+		{"Key", d.Key},
+		{"App", appWithKey(d.App)},
 		{"Culprit", d.Culprit},
-		{"Type", d.ExceptionType},
-		{"Level", level},
-		{"Count", fmt.Sprintf("%d", d.Count)},
+		{"Type", d.Type},
+		{"Level", styleLevel(d.Level, d.Level)},
+		{"Events", fmt.Sprintf("%d", d.EventCount)},
 		{"First seen", stampWithAgo(d.FirstSeen, now)},
 		{"Last seen", stampWithAgo(d.LastSeen, now)},
-		{"Environment", d.Environment},
-		{"Monitors", refKeyList(d.Monitors)},
-		{"Services", refKeyList(d.Services)},
+		{"Environments", formatGroupEnvironments(d.Environments)},
+	}
+	if d.FirstRelease != "" {
+		fields = append(fields, field{"First release", d.FirstRelease})
+	}
+	if d.LastRelease != "" {
+		fields = append(fields, field{"Last release", d.LastRelease})
 	}
 	if len(d.Sparkline) > 0 {
 		fields = append(fields, field{"Last 24h", renderSparkline(d.Sparkline)})
@@ -134,14 +156,17 @@ func renderErrorGroupDetail(d lib.ErrorGroupDetail, now time.Time) string {
 
 func renderErrorEventDetail(ev lib.ErrorEvent, now time.Time) string {
 	title := ev.Title
+	if title == "" && ev.Exception != nil {
+		title = strings.TrimSpace(ev.Exception.Type + ": " + ev.Exception.Value)
+	}
 	if title == "" {
-		title = strings.TrimSpace(ev.ExceptionType + ": " + ev.ExceptionValue)
+		title = ev.Message
 	}
 	return boldStyle.Render(title) + "\n" + renderErrorEvent(ev, now)
 }
 
-// renderErrorEvent prints an event's fields, its stack trace, the number of
-// breadcrumbs and its tags.
+// renderErrorEvent prints an event's fields, its stack trace (or message for
+// capture_message events), breadcrumb count, tags, and extra data.
 func renderErrorEvent(ev lib.ErrorEvent, now time.Time) string {
 	var sb strings.Builder
 
@@ -152,7 +177,7 @@ func renderErrorEvent(ev lib.ErrorEvent, now time.Time) string {
 	user := ""
 	if ev.User != nil {
 		var parts []string
-		for _, p := range []string{ev.User.ID, ev.User.Email, ev.User.IP} {
+		for _, p := range []string{ev.User.ID, ev.User.Email, ev.User.IPAddress} {
 			if p != "" {
 				parts = append(parts, p)
 			}
@@ -164,23 +189,28 @@ func renderErrorEvent(ev lib.ErrorEvent, now time.Time) string {
 		sdk = strings.TrimSpace(ev.SDK.Name + " " + ev.SDK.Version)
 	}
 	message := ""
-	if ev.Message != "" && ev.Message != ev.ExceptionValue {
+	if ev.Message != "" && (ev.Exception == nil || ev.Message != ev.Exception.Value) {
 		message = ev.Message
+	}
+	fingerprintParts := ""
+	if len(ev.FingerprintParts) > 0 {
+		fingerprintParts = strings.Join(ev.FingerprintParts, ", ")
 	}
 	writeFields(&sb, []field{
 		{"Event", ev.EventID},
-		{"Stamp", stampWithAgo(ev.Stamp, now)},
+		{"Timestamp", stampWithAgo(ev.Timestamp, now)},
 		{"Level", styleLevel(ev.Level, ev.Level)},
+		{"App", appWithKey(ev.App)},
+		{"Environment", envRefDisplay(ev.Environment)},
 		{"Message", message},
-		{"Monitor", refKey(ev.Monitor)},
-		{"Service", refKey(ev.Service)},
-		{"Series", ev.Series},
-		{"Environment", ev.Environment},
 		{"Release", ev.Release},
+		{"Dist", ev.Dist},
 		{"Server", ev.ServerName},
 		{"Transaction", ev.Transaction},
 		{"Logger", ev.Logger},
 		{"Handled", handled},
+		{"Mechanism", ev.Mechanism},
+		{"Fingerprint", fingerprintParts},
 		{"User", user},
 		{"SDK", sdk},
 	}, false)
@@ -188,8 +218,13 @@ func renderErrorEvent(ev lib.ErrorEvent, now time.Time) string {
 	var payload sentryPayload
 	hasPayload := len(ev.Payload) > 0 && json.Unmarshal(ev.Payload, &payload) == nil
 
-	sb.WriteString("\n")
-	sb.WriteString(renderTraceback(ev, sentryValues[sentryException](payload.Exception)))
+	exceptions := sentryValues[sentryException](payload.Exception)
+	if len(exceptions) > 0 || ev.Exception != nil {
+		sb.WriteString("\n")
+		sb.WriteString(renderTraceback(ev, exceptions))
+	} else if ev.Message == "" && ev.Title != "" {
+		sb.WriteString("\n" + ev.Title + "\n")
+	}
 
 	if hasPayload {
 		sb.WriteString(fmt.Sprintf("\nBreadcrumbs: %d\n", len(sentryValues[json.RawMessage](payload.Breadcrumbs))))
@@ -202,6 +237,9 @@ func renderErrorEvent(ev lib.ErrorEvent, now time.Time) string {
 	} else {
 		sb.WriteString("Tags: " + strings.Join(tags, ", ") + "\n")
 	}
+	if extra := sortedPairs(ev.Extra); len(extra) > 0 {
+		sb.WriteString("Extra: " + strings.Join(extra, ", ") + "\n")
+	}
 	return sb.String()
 }
 
@@ -209,15 +247,12 @@ func renderErrorEvent(ev lib.ErrorEvent, now time.Time) string {
 // oldest first. Chained exceptions print in the order Sentry stores them,
 // the one that was raised last at the end.
 func renderTraceback(ev lib.ErrorEvent, exceptions []sentryException) string {
-	if len(exceptions) == 0 {
-		if ev.ExceptionType == "" && ev.ExceptionValue == "" {
-			text := ev.Message
-			if text == "" {
-				text = ev.Title
-			}
-			return text + "\n" + mutedStyle.Render("No stack trace") + "\n"
-		}
-		exceptions = []sentryException{{Type: ev.ExceptionType, Value: ev.ExceptionValue}}
+	if len(exceptions) == 0 && ev.Exception != nil {
+		exceptions = []sentryException{{
+			Type:   ev.Exception.Type,
+			Value:  ev.Exception.Value,
+			Module: ev.Exception.Module,
+		}}
 	}
 
 	var sb strings.Builder
@@ -326,6 +361,22 @@ func eventTags(tags map[string]interface{}, payloadTags json.RawMessage) []strin
 	return out
 }
 
+func sortedPairs(m map[string]interface{}) []string {
+	if len(m) == 0 {
+		return nil
+	}
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	out := make([]string, 0, len(keys))
+	for _, k := range keys {
+		out = append(out, k+"="+tagValue(m[k]))
+	}
+	return out
+}
+
 func tagValue(v interface{}) string {
 	if s, ok := v.(string); ok {
 		return s
@@ -373,25 +424,21 @@ func renderErrorEventTable(page lib.ErrorEventPage) string {
 		return mutedStyle.Render("No events found")
 	}
 	table := &UITable{
-		Headers: []string{"STAMP", "LEVEL", "EVENT ID", "MONITOR", "SERIES", "TITLE"},
+		Headers: []string{"TIMESTAMP", "LEVEL", "EVENT ID", "ENVIRONMENT", "RELEASE", "TITLE"},
 	}
 	for _, ev := range page.Data {
-		source := refKey(ev.Monitor)
-		if source == "" {
-			source = refKey(ev.Service)
-		}
 		table.Rows = append(table.Rows, []string{
-			displayStamp(ev.Stamp),
+			displayStamp(ev.Timestamp),
 			styleLevel(ev.Level, ev.Level),
 			ev.EventID,
-			dashIfEmpty(source),
-			dashIfEmpty(ev.Series),
+			dashIfEmpty(envRefDisplay(ev.Environment)),
+			dashIfEmpty(ev.Release),
 			truncateRunes(ev.Title, 40),
 		})
 	}
 	output := table.Render()
-	if page.HasMore && page.Next != "" {
-		output += "\n" + mutedStyle.Render(fmt.Sprintf("next: %s  (pass it to --before for older events)", page.Next))
+	if page.HasMore && page.NextCursor != "" {
+		output += "\n" + mutedStyle.Render(fmt.Sprintf("next_cursor: %s  (pass it to --cursor for older events)", page.NextCursor))
 	}
 	return output
 }

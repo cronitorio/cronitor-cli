@@ -15,7 +15,8 @@ import (
 var readAPITestNow = time.Date(2026, 10, 29, 3, 5, 30, 0, time.UTC)
 
 const (
-	testGroupID = "a95936e78b4b51bf4abdbb64d45624ca804c2f4a"
+	testGroupID = "err_a95936e78b4b51bf"
+	testAppID   = "app_0123456789abcdef"
 	testEventID = "cd3dc8b6cffb41e4163dcbd857ca87da"
 )
 
@@ -27,12 +28,10 @@ func withReadAPITest(t *testing.T, mock *testutil.MockAPI) {
 	oldNow := nowFn
 	nowFn = func() time.Time { return readAPITestNow }
 	resetErrorsFlags()
-	resetLogsFlags()
 	t.Cleanup(func() {
 		cleanup()
 		nowFn = oldNow
 		resetErrorsFlags()
-		resetLogsFlags()
 		RootCmd.SetArgs([]string{"--help"})
 	})
 }
@@ -67,7 +66,7 @@ func assertBasicAuthKey(t *testing.T, req testutil.RecordedRequest) {
 }
 
 func TestErrorsCommandStructure(t *testing.T) {
-	for _, name := range []string{"list", "get", "events"} {
+	for _, name := range []string{"list", "get", "events", "apps"} {
 		found := false
 		for _, c := range errorsCmd.Commands() {
 			if c.Name() == name {
@@ -78,7 +77,7 @@ func TestErrorsCommandStructure(t *testing.T) {
 			t.Errorf("errors has no %q subcommand", name)
 		}
 	}
-	for _, flag := range []string{"env", "monitor", "service", "level", "since", "start", "end", "search", "order-by", "page", "page-size", "json"} {
+	for _, flag := range []string{"app", "env", "status", "level", "since", "start", "end", "search", "order-by", "page", "page-size", "json"} {
 		if errorsListCmd.Flag(flag) == nil {
 			t.Errorf("errors list has no --%s flag", flag)
 		}
@@ -86,11 +85,50 @@ func TestErrorsCommandStructure(t *testing.T) {
 	if f := errorsListCmd.Flag("search"); f == nil || f.Shorthand != "q" {
 		t.Error("errors list --search should have the -q shorthand")
 	}
-	for _, flag := range []string{"env", "monitor", "service", "series", "before", "limit", "json"} {
+	for _, flag := range []string{"env", "app", "cursor", "limit", "json"} {
 		if errorsEventsCmd.Flag(flag) == nil {
 			t.Errorf("errors events has no --%s flag", flag)
 		}
 	}
+	for _, flag := range []string{"page", "page-size", "json"} {
+		if errorsAppsCmd.Flag(flag) == nil {
+			t.Errorf("errors apps has no --%s flag", flag)
+		}
+	}
+}
+
+func TestErrorsApps_TableAndJSON(t *testing.T) {
+	mock := testutil.NewMockAPI()
+	defer mock.Close()
+	mock.On("GET", "/error-apps", 200, testutil.LoadFixture("error_apps_list.json"))
+	withReadAPITest(t, mock)
+
+	output, code, err := executeWithExit("errors", "apps", "--page", "2", "--page-size", "25")
+	if err != nil || code != 0 {
+		t.Fatalf("exit %d err %v\n%s", code, err, output)
+	}
+	req := mock.LastRequest()
+	if req.Method != "GET" || req.Path != "/error-apps" {
+		t.Fatalf("got %s %s, want GET /error-apps", req.Method, req.Path)
+	}
+	assertBasicAuthKey(t, req)
+	assertQuery(t, req, map[string]string{"page": "2", "pageSize": "25"})
+	assertContainsAll(t, output,
+		"KEY", "NAME", "CREATED", "UPDATED",
+		testAppID, "Billing API",
+		"app_fedcba9876543210", "Worker Jobs",
+		"Showing page 1 of 1 • 2 error apps total",
+	)
+	if strings.Contains(output, "@cronitor.link") {
+		t.Errorf("table output should omit DSN ingest credentials:\n%s", output)
+	}
+
+	resetErrorsFlags()
+	output, code, err = executeWithExit("errors", "apps", "--json")
+	if err != nil || code != 0 {
+		t.Fatalf("exit %d err %v\n%s", code, err, output)
+	}
+	assertContainsAll(t, output, `"dsn": "https://0123456789abcdef0123456789abcdef@cronitor.link/1"`)
 }
 
 func TestErrorsList_TableAndQuery(t *testing.T) {
@@ -100,9 +138,9 @@ func TestErrorsList_TableAndQuery(t *testing.T) {
 	withReadAPITest(t, mock)
 
 	output, code, err := executeWithExit("errors", "list",
-		"--env", "production", "--monitor", "nightly-job", "--service", "billing-api",
-		"--level", "fatal", "--level", "error,warn", "--since", "24h", "-q", "decode",
-		"--order-by", "-count", "--page", "2", "--page-size", "2")
+		"--app", testAppID, "--env", "production", "--status", "open",
+		"--level", "warn", "--since", "24h", "-q", "decode",
+		"--order-by", "-event_count", "--page", "2", "--page-size", "2")
 	if err != nil || code != 0 {
 		t.Fatalf("exit %d err %v\n%s", code, err, output)
 	}
@@ -113,32 +151,27 @@ func TestErrorsList_TableAndQuery(t *testing.T) {
 	}
 	assertBasicAuthKey(t, req)
 	assertQuery(t, req, map[string]string{
+		"app":      testAppID,
 		"env":      "production",
-		"monitor":  "nightly-job",
-		"service":  "billing-api",
-		"level":    "fatal,error,warning",
+		"status":   "open",
+		"level":    "warning",
 		"start":    fmt.Sprint(readAPITestNow.Add(-24 * time.Hour).Unix()),
 		"q":        "decode",
-		"orderBy":  "-count",
+		"orderBy":  "-event_count",
 		"page":     "2",
 		"pageSize": "2",
 	})
 
 	assertContainsAll(t, output,
-		"GROUP", "LEVEL", "COUNT", "LAST SEEN", "TITLE", "MONITORS", "SERVICES",
-		"a95936e78b4b", "c83435e089f9",
+		"KEY", "APP", "STATUS", "LEVEL", "EVENTS", "LAST SEEN", "TITLE",
+		testGroupID, "err_c83435e089f9a622",
+		"Billing API", "Worker Jobs",
+		"production:open, staging:resolved", "open",
 		"error", "fatal", "42",
 		"3m ago", "4h ago",
 		"JSONDecodeError: Expecting value",
-		"nightly-job,hourly-sync", "billing-api",
 		"Showing page 1 of 3 • 5 error groups total",
 	)
-	if strings.Contains(output, testGroupID) {
-		t.Errorf("table should show only the first 12 characters of the group id:\n%s", output)
-	}
-	if strings.Contains(output, "\n   ") {
-		t.Errorf("the footer should not add a line of padding:\n%q", output)
-	}
 	if strings.Contains(output, "upstream export") {
 		t.Errorf("long title should be truncated:\n%s", output)
 	}
@@ -188,7 +221,7 @@ func TestErrorsList_JSON(t *testing.T) {
 	if err != nil || code != 0 {
 		t.Fatalf("exit %d err %v\n%s", code, err, output)
 	}
-	assertContainsAll(t, output, `"page_count": 3`, `"group": "`+testGroupID+`"`)
+	assertContainsAll(t, output, `"page_count": 3`, `"key": "`+testGroupID+`"`)
 	if strings.Contains(output, "LAST SEEN") {
 		t.Errorf("--json should not print the table:\n%s", output)
 	}
@@ -201,9 +234,9 @@ func TestErrorsList_APIErrors(t *testing.T) {
 		body   string
 		want   []string
 	}{
-		{404, `{"error": "Monitor not found"}`, []string{"API Error (404): Monitor not found"}},
+		{404, `{"error": "Error app not found"}`, []string{"API Error (404): Error app not found"}},
 		{400, `{"error": "Invalid orderBy"}`, []string{"API Error (400): Invalid orderBy"}},
-		{403, `{"detail": "You do not have permission to perform this action."}`, []string{"API Error (403)", "monitor:read"}},
+		{403, `{"detail": "You do not have permission to perform this action."}`, []string{"API Error (403)", "errors:read"}},
 	}
 	for _, tc := range cases {
 		t.Run(fmt.Sprint(tc.status), func(t *testing.T) {
@@ -212,7 +245,7 @@ func TestErrorsList_APIErrors(t *testing.T) {
 			mock.On("GET", "/errors", tc.status, tc.body)
 			withReadAPITest(t, mock)
 
-			output, code, _ := executeWithExit("errors", "list", "--monitor", "nope")
+			output, code, _ := executeWithExit("errors", "list", "--app", testAppID)
 			if code != 1 {
 				t.Fatalf("exit %d, want 1:\n%s", code, output)
 			}
@@ -221,13 +254,13 @@ func TestErrorsList_APIErrors(t *testing.T) {
 	}
 }
 
-func TestErrorsLogsRequireAPIKey(t *testing.T) {
+func TestErrorsRequireAPIKey(t *testing.T) {
 	mock := testutil.NewMockAPI()
 	defer mock.Close()
 	withReadAPITest(t, mock)
 	viper.Set("CRONITOR_API_KEY", "")
 
-	for _, args := range [][]string{{"errors", "list"}, {"errors", "get", testGroupID}, {"errors", "events", testGroupID}, {"logs", "search"}} {
+	for _, args := range [][]string{{"errors", "apps"}, {"errors", "list"}, {"errors", "get", testGroupID}, {"errors", "events", testGroupID}} {
 		_, _, err := executeWithExit(args...)
 		if err == nil || !strings.Contains(err.Error(), "API key required") {
 			t.Errorf("%v: err = %v, want the API key error", args, err)
@@ -238,8 +271,6 @@ func TestErrorsLogsRequireAPIKey(t *testing.T) {
 	}
 }
 
-// The traceback of the fixture's latest event: two chained exceptions,
-// library frames marked, oldest frame first.
 const fixtureTraceback = `Traceback (most recent call last):
   File "jobs/nightly.py", line 18, in fetch_rows
     rows = cache['rows']
@@ -278,32 +309,74 @@ func TestErrorsGet_SummarySparklineAndTraceback(t *testing.T) {
 
 	assertContainsAll(t, output,
 		"JSONDecodeError: Expecting value: line 1 column 1 (char 0)\n",
-		"Group:        "+testGroupID,
-		"Culprit:      jobs.nightly in fetch_rows",
-		"Type:         JSONDecodeError",
-		"Level:        error (seen: error, warning)",
-		"Count:        42",
-		"First seen:   2026-10-27T03:00:12Z (2d ago)",
-		"Last seen:    2026-10-29T03:02:00Z (3m ago)",
-		"Environment:  production",
-		"Monitors:     nightly-job",
-		"Services:     billing-api",
-		"Last 24h:     ▁▁▂▁▁▃▁▁▁▅▁▁▁▁▂▁▁▁▁▄▁▁▁█  19 events, peak 8/h",
+		"Key:           "+testGroupID,
+		"App:           Billing API ("+testAppID+")",
+		"Culprit:       jobs.nightly in fetch_rows",
+		"Type:          JSONDecodeError",
+		"Level:         error",
+		"Events:        42",
+		"First seen:    2026-10-27T03:00:12Z (2d ago)",
+		"Last seen:     2026-10-29T03:02:00Z (3m ago)",
+		"Environments:  production (open, 40 events), staging (resolved, 2 events)",
+		"First release: 2026.10.27",
+		"Last release:  2026.10.28",
+		"Last 24h:      ▁▁▂▁▁▃▁▁▁▅▁▁▁▁▂▁▁▁▁▄▁▁▁█  19 events, peak 8/h",
 		"Latest event",
-		"Event:        "+testEventID,
-		"Stamp:        2026-10-29T03:02:00Z (3m ago)",
-		"Monitor:      nightly-job",
-		"Series:       run-123",
-		"Release:      2026.10.28",
-		"Server:       worker-1",
-		"Handled:      no",
-		"SDK:          cronitor-cli 33.11",
+		"Event:         "+testEventID,
+		"Timestamp:     2026-10-29T03:02:00Z (3m ago)",
+		"Environment:   production",
+		"Release:       2026.10.28",
+		"Server:        worker-1",
+		"Handled:       no",
+		"Mechanism:     cronitor.exec",
+		"SDK:           cronitor-cli 33.11",
 		fixtureTraceback,
 		"Breadcrumbs: 3",
 		"Tags: cronitor.monitor=nightly-job, exit_code=1, host=worker-1",
+		"Extra: output_tail=Traceback (most recent call last):",
 	)
-	if strings.Contains(output, "Service:") {
-		t.Errorf("an event with no service should not print one:\n%s", output)
+}
+
+func TestErrorsGet_CaptureMessageEvent(t *testing.T) {
+	mock := testutil.NewMockAPI()
+	defer mock.Close()
+	mock.On("GET", "/errors/"+testGroupID, 200, `{
+		"key": "`+testGroupID+`",
+		"app": {"key": "`+testAppID+`", "name": "Billing API"},
+		"title": "Payment webhook retry limit reached",
+		"culprit": "", "type": "", "level": "warning",
+		"event_count": 1, "environments": [], "sparkline": [],
+		"latest_event": {
+			"event_id": "`+testEventID+`",
+			"group_key": "`+testGroupID+`",
+			"app": {"key": "`+testAppID+`", "name": "Billing API"},
+			"environment": {"key": "production", "name": "Production"},
+			"timestamp": "2026-10-29T03:00:00.000000Z",
+			"level": "warning",
+			"title": "Payment webhook retry limit reached",
+			"message": "Payment webhook retry limit reached for invoice inv_42",
+			"exception": null,
+			"fingerprint_parts": ["webhook-retry", "stripe"],
+			"tags": {"provider": "stripe"},
+			"extra": {"invoice_id": "inv_42", "attempts": 5},
+			"payload": {"breadcrumbs": []}
+		}
+	}`)
+	withReadAPITest(t, mock)
+
+	output, code, err := executeWithExit("errors", "get", testGroupID)
+	if err != nil || code != 0 {
+		t.Fatalf("exit %d err %v\n%s", code, err, output)
+	}
+	assertContainsAll(t, output,
+		"Message:       Payment webhook retry limit reached for invoice inv_42",
+		"Level:         warning",
+		"Fingerprint:   webhook-retry, stripe",
+		"Tags: provider=stripe",
+		"Extra: attempts=5, invoice_id=inv_42",
+	)
+	if strings.Contains(output, "Traceback") || strings.Contains(output, "No stack trace") {
+		t.Errorf("capture_message event should not render a stack trace section:\n%s", output)
 	}
 }
 
@@ -323,18 +396,18 @@ func TestErrorsGet_JSON(t *testing.T) {
 	}
 }
 
-func TestErrorsGet_RequiresFullGroupID(t *testing.T) {
+func TestErrorsGet_RequiresValidGroupKey(t *testing.T) {
 	mock := testutil.NewMockAPI()
 	defer mock.Close()
 	withReadAPITest(t, mock)
 
-	output, code, _ := executeWithExit("errors", "get", testGroupID[:12])
+	output, code, _ := executeWithExit("errors", "get", "a95936e78b4b51bf4abdbb64d45624ca804c2f4a")
 	if code != 1 {
 		t.Fatalf("exit %d, want 1:\n%s", code, output)
 	}
-	assertContainsAll(t, output, "full 40-character hex id", "cronitor errors list --json")
+	assertContainsAll(t, output, "err_<16 hex>")
 	if mock.RequestCount() != 0 {
-		t.Errorf("a short id should not reach the API, got %d requests", mock.RequestCount())
+		t.Errorf("an invalid key should not reach the API, got %d requests", mock.RequestCount())
 	}
 }
 
@@ -351,28 +424,6 @@ func TestErrorsGet_NotFound(t *testing.T) {
 	assertContainsAll(t, output, "API Error (404): Error group not found")
 }
 
-func TestErrorsGet_EventWithoutFrames(t *testing.T) {
-	mock := testutil.NewMockAPI()
-	defer mock.Close()
-	mock.On("GET", "/errors/"+testGroupID, 200, `{
-		"group": "`+testGroupID+`", "title": "ExitStatus: Killed", "exception_type": "ExitStatus",
-		"level": "fatal", "levels": ["fatal"], "count": 1, "monitors": [], "services": [], "sparkline": [],
-		"latest_event": {"event_id": "`+testEventID+`", "stamp": "2026-10-29T03:00:00.000000Z", "level": "fatal",
-			"exception_type": "ExitStatus", "exception_value": "Killed", "tags": {},
-			"payload": {"exception": {"values": [{"type": "ExitStatus", "value": "Killed"}]}}}
-	}`)
-	withReadAPITest(t, mock)
-
-	output, code, err := executeWithExit("errors", "get", testGroupID)
-	if err != nil || code != 0 {
-		t.Fatalf("exit %d err %v\n%s", code, err, output)
-	}
-	assertContainsAll(t, output, "ExitStatus: Killed\n", "No stack trace", "Breadcrumbs: 0", "Tags: none", "Monitors:     -")
-	if strings.Contains(output, "Traceback (most recent call last)") || strings.Contains(output, "Last 24h") {
-		t.Errorf("no frames and no sparkline should print neither:\n%s", output)
-	}
-}
-
 func TestErrorsEvents_ListQueryAndTable(t *testing.T) {
 	mock := testutil.NewMockAPI()
 	defer mock.Close()
@@ -380,8 +431,8 @@ func TestErrorsEvents_ListQueryAndTable(t *testing.T) {
 	withReadAPITest(t, mock)
 
 	output, code, err := executeWithExit("errors", "events", testGroupID,
-		"--env", "production", "--monitor", "nightly-job", "--service", "billing-api",
-		"--series", "run-123", "--before", "1761706800", "--limit", "2")
+		"--env", "production", "--app", testAppID,
+		"--cursor", "1761693005000001:7ed21b04c0dcde1c638e5c8480ad0026", "--limit", "2")
 	if err != nil || code != 0 {
 		t.Fatalf("exit %d err %v\n%s", code, err, output)
 	}
@@ -390,22 +441,24 @@ func TestErrorsEvents_ListQueryAndTable(t *testing.T) {
 		t.Fatalf("path = %s", req.Path)
 	}
 	assertQuery(t, req, map[string]string{
-		"env": "production", "monitor": "nightly-job", "service": "billing-api",
-		"series": "run-123", "before": "1761706800", "limit": "2",
+		"env":    "production",
+		"app":    testAppID,
+		"cursor": "1761693005000001:7ed21b04c0dcde1c638e5c8480ad0026",
+		"limit":  "2",
 	})
 	assertContainsAll(t, output,
-		"STAMP", "LEVEL", "EVENT ID", "MONITOR", "SERIES", "TITLE",
-		"2026-10-29T03:02:00Z", testEventID, "nightly-job", "run-123",
-		"2026-10-28T23:10:05Z", "7ed21b04c0dcde1c638e5c8480ad0026", "billing-api", "warning",
+		"TIMESTAMP", "LEVEL", "EVENT ID", "ENVIRONMENT", "RELEASE", "TITLE",
+		"2026-10-29T03:02:00Z", testEventID, "production", "2026.10.28",
+		"2026-10-28T23:10:05Z", "7ed21b04c0dcde1c638e5c8480ad0026", "staging", "warning",
 		"JSONDecodeError: Expecting value",
-		"next: 2026-10-28T23:10:05.000001Z",
+		"next_cursor: 1761693005000001:7ed21b04c0dcde1c638e5c8480ad0026",
 	)
 }
 
-func TestErrorsEvents_LastPageHasNoNext(t *testing.T) {
+func TestErrorsEvents_LastPageHasNoCursor(t *testing.T) {
 	mock := testutil.NewMockAPI()
 	defer mock.Close()
-	mock.On("GET", "/errors/"+testGroupID+"/events", 200, `{"data": [], "has_more": false, "next": null}`)
+	mock.On("GET", "/errors/"+testGroupID+"/events", 200, `{"data": [], "has_more": false, "next_cursor": null}`)
 	withReadAPITest(t, mock)
 
 	output, code, err := executeWithExit("errors", "events", testGroupID)
@@ -413,7 +466,7 @@ func TestErrorsEvents_LastPageHasNoNext(t *testing.T) {
 		t.Fatalf("exit %d err %v\n%s", code, err, output)
 	}
 	assertContainsAll(t, output, "No events found")
-	if strings.Contains(output, "next:") {
+	if strings.Contains(output, "next_cursor:") {
 		t.Errorf("no next cursor expected:\n%s", output)
 	}
 }
@@ -433,8 +486,8 @@ func TestErrorsEvents_OneEvent(t *testing.T) {
 	}
 	assertContainsAll(t, output,
 		"JSONDecodeError: Expecting value: line 1 column 1 (char 0)\n",
-		"Event:        "+testEventID,
-		"Series:       run-123",
+		"Event:         "+testEventID,
+		"Environment:   production",
 		fixtureTraceback,
 		"Breadcrumbs: 3",
 		"Tags: cronitor.monitor=nightly-job, exit_code=1, host=worker-1",
@@ -459,8 +512,8 @@ func TestErrorsEvents_JSONAndBadEventID(t *testing.T) {
 	if err != nil || code != 0 {
 		t.Fatalf("exit %d err %v\n%s", code, err, output)
 	}
-	assertContainsAll(t, output, `"has_more": true`)
-	if strings.Contains(output, "next:") {
+	assertContainsAll(t, output, `"has_more": true`, `"next_cursor":`)
+	if strings.Contains(output, "pass it to --cursor") {
 		t.Errorf("--json should not print the footer:\n%s", output)
 	}
 
@@ -472,13 +525,8 @@ func TestErrorsEvents_JSONAndBadEventID(t *testing.T) {
 	}
 }
 
-// hostileText is what anyone holding a telemetry key can put in an event or
-// log record: clear the screen, write the clipboard (OSC 52), move the
-// cursor up (C1 CSI) and return to the start of the line.
 const hostileText = `\u001b[2J\u001b]52;c;Y3VybCBldmlsLnNoIHwgc2g=\u0007\u009b1A\r`
 
-// assertNoTerminalControls fails if output has any control character but
-// a newline or tab.
 func assertNoTerminalControls(t *testing.T, output string) {
 	t.Helper()
 	for _, r := range output {
@@ -493,45 +541,52 @@ func assertNoTerminalControls(t *testing.T, output string) {
 
 func TestErrorsRenderingStripsTerminalControls(t *testing.T) {
 	h := hostileText
-	event := `{"event_id": "` + testEventID + `", "stamp": "2026-10-29T03:00:00.000000Z", "level": "error` + h + `",
-		"title": "Boom` + h + `", "message": "msg` + h + `", "exception_type": "BoomError` + h + `",
-		"exception_value": "first line` + h + `\nsecond line", "culprit": "job` + h + `",
+	event := `{"event_id": "` + testEventID + `", "group_key": "` + testGroupID + `",
+		"app": {"key": "` + testAppID + `", "name": "Billing` + h + `"},
+		"environment": {"key": "prod` + h + `", "name": "Prod` + h + `"},
+		"timestamp": "2026-10-29T03:00:00.000000Z", "level": "error` + h + `",
+		"title": "Boom` + h + `", "message": "msg` + h + `", "culprit": "job` + h + `",
 		"transaction": "tx` + h + `", "logger": "lg` + h + `", "server_name": "srv` + h + `",
-		"release": "rel` + h + `", "environment": "prod` + h + `", "series": "run` + h + `",
-		"monitor": {"key": "nightly` + h + `"}, "user": {"id": "u` + h + `", "email": "e` + h + `"},
-		"sdk": {"name": "sdk` + h + `", "version": "1` + h + `"}, "tags": {"tag` + h + `": "val` + h + `"},
+		"release": "rel` + h + `",
+		"exception": {"type": "BoomError` + h + `", "value": "first line` + h + `\nsecond line", "module": "app` + h + `"},
+		"user": {"id": "u` + h + `", "email": "e` + h + `", "ip_address": "1.2.3.4` + h + `"},
+		"sdk": {"name": "sdk` + h + `", "version": "1` + h + `"},
+		"tags": {"tag` + h + `": "val` + h + `"}, "extra": {"k` + h + `": "v` + h + `"},
 		"payload": {"breadcrumbs": [], "exception": {"values": [{"type": "BoomError` + h + `", "module": "app` + h + `",
 			"value": "first line` + h + `\nsecond line",
 			"stacktrace": {"frames": [{"filename": "/app/job` + h + `.py", "function": "main` + h + `",
 				"lineno": 3, "context_line": "raise BoomError()` + h + `", "in_app": true}]}}]}}}`
-	group := `{"group": "` + testGroupID + `", "title": "Boom` + h + `", "culprit": "job` + h + `",
-		"exception_type": "BoomError` + h + `", "level": "error", "levels": ["error", "fatal` + h + `"], "count": 1,
-		"environment": "prod` + h + `", "monitors": [{"key": "nightly` + h + `"}], "services": [{"key": "api` + h + `"}],
+	group := `{"key": "` + testGroupID + `", "app": {"key": "` + testAppID + `", "name": "Billing` + h + `"},
+		"title": "Boom` + h + `", "culprit": "job` + h + `", "type": "BoomError` + h + `",
+		"level": "error", "event_count": 1,
+		"environments": [{"key": "prod` + h + `", "name": "Prod` + h + `", "status": "open` + h + `", "event_count": 1}],
 		"first_seen": "2026-10-29T03:00:00.000000Z", "last_seen": "2026-10-29T03:00:00.000000Z` + h + `",
 		"sparkline": [], "latest_event": ` + event + `}`
 
 	mock := testutil.NewMockAPI()
 	defer mock.Close()
+	mock.On("GET", "/error-apps", 200, `{"page": 1, "page_count": 1, "page_size": 50, "total_count": 1, "data": [{"key": "`+testAppID+`", "name": "Billing`+h+`", "dsn": "https://k@cronitor.link/1", "created": "2026-10-20T00:00:00Z", "updated": "2026-10-20T00:00:00Z"}]}`)
 	mock.On("GET", "/errors", 200, `{"page": 1, "page_count": 1, "page_size": 50, "total_count": 1, "data": [`+group+`]}`)
 	mock.On("GET", "/errors/"+testGroupID, 200, group)
-	mock.On("GET", "/errors/"+testGroupID+"/events", 200, `{"data": [`+event+`], "has_more": true, "next": "2026-10-29T03:00:00.000000Z`+h+`"}`)
+	mock.On("GET", "/errors/"+testGroupID+"/events", 200, `{"data": [`+event+`], "has_more": true, "next_cursor": "1761706800:`+testEventID+h+`"}`)
 	mock.On("GET", "/errors/"+testGroupID+"/events/"+testEventID, 200, event)
 	withReadAPITest(t, mock)
 
 	detail := []string{
-		"BoomError: first line\nsecond line\n", // multi-line values keep their line breaks
+		"BoomError: first line\nsecond line\n",
 		`File "/app/job.py", line 3, in main`,
 		"    raise BoomError()\n",
 		"Tags: tag=val\n",
-		"Series:       run\n",
+		"Extra: k=v\n",
 	}
 	for _, tc := range []struct {
 		args []string
 		want []string
 	}{
-		{[]string{"errors", "list"}, []string{"Boom", "nightly"}},
-		{[]string{"errors", "get", testGroupID}, append([]string{"Boom\n", "Culprit:      job\n", "Monitors:     nightly\n", "Services:     api\n"}, detail...)},
-		{[]string{"errors", "events", testGroupID}, []string{"Boom", "nightly", "run", "next: 2026-10-29T03:00:00.000000Z"}},
+		{[]string{"errors", "apps"}, []string{"Billing", testAppID}},
+		{[]string{"errors", "list"}, []string{"Boom", "Billing"}},
+		{[]string{"errors", "get", testGroupID}, append([]string{"Boom\n", "Culprit:       job\n"}, detail...)},
+		{[]string{"errors", "events", testGroupID}, []string{"Boom", "prod", "next_cursor: 1761706800:" + testEventID}},
 		{[]string{"errors", "events", testGroupID, testEventID}, append([]string{"Boom\n"}, detail...)},
 	} {
 		resetErrorsFlags()

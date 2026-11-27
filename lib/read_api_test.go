@@ -11,57 +11,59 @@ import (
 
 func TestErrorsQueryParams(t *testing.T) {
 	q := lib.ErrorGroupQuery{
+		App:      "app_0123456789abcdef",
 		Env:      "production",
-		Monitor:  "nightly-job",
-		Service:  "billing-api",
-		Levels:   []string{"fatal", "WARN", "error"},
+		Status:   "OPEN",
+		Level:    "WARN",
 		Start:    "1761700000",
 		End:      "2026-10-29T00:00:00Z",
 		Search:   "decode error",
-		OrderBy:  "-count",
+		OrderBy:  "-event_count",
 		Page:     2,
 		PageSize: 100,
 	}
 	want := map[string]string{
+		"app":      "app_0123456789abcdef",
 		"env":      "production",
-		"monitor":  "nightly-job",
-		"service":  "billing-api",
-		"level":    "fatal,warning,error",
+		"status":   "open",
+		"level":    "warning",
 		"start":    "1761700000",
 		"end":      "2026-10-29T00:00:00Z",
 		"q":        "decode error",
-		"orderBy":  "-count",
+		"orderBy":  "-event_count",
 		"page":     "2",
 		"pageSize": "100",
 	}
 	assertParams(t, q.Params(), want)
 
-	// Zero values send nothing, and page 1 is the API default.
 	assertParams(t, lib.ErrorGroupQuery{Page: 1}.Params(), map[string]string{})
 }
 
 func TestErrorsEventQueryParams(t *testing.T) {
-	q := lib.ErrorEventQuery{Env: "staging", Monitor: "m", Service: "s", Series: "run-1", Before: "1761700000", Limit: 25}
+	q := lib.ErrorEventQuery{
+		Env:    "staging",
+		App:    "app_0123456789abcdef",
+		Cursor: "1761693005000001:7ed21b04c0dcde1c638e5c8480ad0026",
+		Limit:  25,
+	}
 	assertParams(t, q.Params(), map[string]string{
-		"env": "staging", "monitor": "m", "service": "s", "series": "run-1", "before": "1761700000", "limit": "25",
+		"env":    "staging",
+		"app":    "app_0123456789abcdef",
+		"cursor": "1761693005000001:7ed21b04c0dcde1c638e5c8480ad0026",
+		"limit":  "25",
 	})
 }
 
-func TestLogsQueryParams(t *testing.T) {
-	q := lib.LogQuery{
-		Env: "production", Monitor: "nightly-job", Service: "billing-api", Series: "run-123",
-		Level: "Warning", Start: "1761700000", End: "1761703600", Search: "timeout db",
-		TraceID: "abc123", Before: "2026-10-29T03:00:12.000000Z", Limit: 500,
-	}
-	assertParams(t, q.Params(), map[string]string{
-		"env": "production", "monitor": "nightly-job", "service": "billing-api", "series": "run-123",
-		"level": "warn", "start": "1761700000", "end": "1761703600", "q": "timeout db",
-		"trace_id": "abc123", "before": "2026-10-29T03:00:12.000000Z", "limit": "500",
+func TestErrorAppQueryParams(t *testing.T) {
+	assertParams(t, lib.ErrorAppQuery{Page: 2, PageSize: 25}.Params(), map[string]string{
+		"page":     "2",
+		"pageSize": "25",
 	})
+	assertParams(t, lib.ErrorAppQuery{Page: 1}.Params(), map[string]string{})
 }
 
 func TestErrorsPaths(t *testing.T) {
-	g := strings.Repeat("ab", 20)
+	g := "err_a95936e78b4b51bf"
 	if got := lib.ErrorGroupPath(g); got != "/errors/"+g {
 		t.Errorf("ErrorGroupPath = %q", got)
 	}
@@ -75,17 +77,28 @@ func TestErrorsPaths(t *testing.T) {
 }
 
 func TestErrorsNormalizeGroupID(t *testing.T) {
-	full := "A95936E78B4B51BF4ABDBB64D45624CA804C2F4A"
+	full := "ERR_A95936E78B4B51BF"
 	got, err := lib.NormalizeErrorGroupID(" " + full + " ")
 	if err != nil || got != strings.ToLower(full) {
 		t.Fatalf("NormalizeErrorGroupID(full) = %q, %v", got, err)
 	}
-	for _, bad := range []string{"", "a95936e78b4b", "a95936e78b4b51bf4abdbb64d45624ca804c2f4", "z95936e78b4b51bf4abdbb64d45624ca804c2f4a", "../errors"} {
+	for _, bad := range []string{"", "err_a959", "a95936e78b4b51bf4abdbb64d45624ca804c2f4a", "err_z95936e78b4b51bf", "../errors"} {
 		if _, err := lib.NormalizeErrorGroupID(bad); err == nil {
 			t.Errorf("NormalizeErrorGroupID(%q) accepted", bad)
-		} else if !strings.Contains(err.Error(), "40") {
-			t.Errorf("error should name the 40-character requirement: %v", err)
+		} else if !strings.Contains(err.Error(), "err_<16 hex>") {
+			t.Errorf("error should name err_<16 hex>: %v", err)
 		}
+	}
+}
+
+func TestErrorsNormalizeAppID(t *testing.T) {
+	full := "APP_0123456789ABCDEF"
+	got, err := lib.NormalizeErrorAppID(" " + full + " ")
+	if err != nil || got != strings.ToLower(full) {
+		t.Fatalf("NormalizeErrorAppID(full) = %q, %v", got, err)
+	}
+	if _, err := lib.NormalizeErrorAppID("err_0123456789abcdef"); err == nil {
+		t.Error("err_ key accepted as app key")
 	}
 }
 
@@ -124,48 +137,51 @@ func TestErrorsParseLookback(t *testing.T) {
 
 func TestErrorsDecodeDetail(t *testing.T) {
 	body := `{
-		"group": "a95936e78b4b51bf4abdbb64d45624ca804c2f4a", "title": "T", "count": 3,
-		"monitors": [{"key": "nightly-job", "name": "Nightly"}],
-		"sparkline": [{"stamp": "2026-10-29T02:00:00Z", "count": 2}],
-		"latest_event": {"event_id": "cd3dc8b6cffb41e4163dcbd857ca87da", "handled": false,
-			"monitor": {"key": "nightly-job", "name": "Nightly"}, "service": null,
-			"tags": {"exit_code": "1"}, "payload": {"exception": {"values": []}}}
+		"key": "err_a95936e78b4b51bf",
+		"app": {"key": "app_0123456789abcdef", "name": "Billing API"},
+		"title": "T", "culprit": "jobs.py", "type": "ValueError", "level": "error",
+		"fingerprint": "a95936e78b4b51bf4abdbb64d45624ca",
+		"event_count": 3,
+		"environments": [{"key": "production", "name": "Production", "status": "open", "event_count": 3}],
+		"sparkline": [{"timestamp": "2026-10-29T02:00:00Z", "count": 2}],
+		"latest_event": {
+			"event_id": "cd3dc8b6cffb41e4163dcbd857ca87da",
+			"group_key": "err_a95936e78b4b51bf",
+			"app": {"key": "app_0123456789abcdef", "name": "Billing API"},
+			"environment": {"key": "production", "name": "Production"},
+			"handled": false,
+			"exception": {"type": "ValueError", "value": "boom", "module": "builtins"},
+			"tags": {"exit_code": "1"},
+			"extra": {"step": "parse"},
+			"fingerprint_parts": ["{{ default }}"],
+			"payload": {"exception": {"values": []}}
+		}
 	}`
 	var d lib.ErrorGroupDetail
 	if err := json.Unmarshal([]byte(body), &d); err != nil {
 		t.Fatal(err)
 	}
-	if d.Group != "a95936e78b4b51bf4abdbb64d45624ca804c2f4a" || d.Count != 3 || d.Monitors[0].Key != "nightly-job" {
+	if d.Key != "err_a95936e78b4b51bf" || d.EventCount != 3 || d.App.Key != "app_0123456789abcdef" {
 		t.Errorf("group fields = %+v", d.ErrorGroup)
 	}
-	if len(d.Sparkline) != 1 || d.Sparkline[0].Count != 2 {
+	if len(d.Environments) != 1 || d.Environments[0].Status != "open" {
+		t.Errorf("environments = %+v", d.Environments)
+	}
+	if len(d.Sparkline) != 1 || d.Sparkline[0].Count != 2 || d.Sparkline[0].Timestamp != "2026-10-29T02:00:00Z" {
 		t.Errorf("sparkline = %+v", d.Sparkline)
 	}
 	ev := d.LatestEvent
-	if ev == nil || ev.EventID != "cd3dc8b6cffb41e4163dcbd857ca87da" || ev.Monitor == nil || ev.Service != nil {
+	if ev == nil || ev.EventID != "cd3dc8b6cffb41e4163dcbd857ca87da" || ev.Environment == nil || ev.Environment.Key != "production" {
 		t.Fatalf("latest_event = %+v", ev)
+	}
+	if ev.Exception == nil || ev.Exception.Type != "ValueError" {
+		t.Errorf("exception = %+v", ev.Exception)
 	}
 	if ev.Handled == nil || *ev.Handled {
 		t.Errorf("handled = %v", ev.Handled)
 	}
 	if len(ev.Payload) == 0 {
 		t.Error("payload not kept")
-	}
-}
-
-func TestErrorsCursorDecodes(t *testing.T) {
-	for body, want := range map[string]string{
-		`{"data": [], "has_more": true, "next": "2026-10-29T03:00:12.000000Z"}`: "2026-10-29T03:00:12.000000Z",
-		`{"data": [], "has_more": true, "next": 1761706812}`:                    "1761706812",
-		`{"data": [], "has_more": false, "next": null}`:                         "",
-	} {
-		var page lib.LogPage
-		if err := json.Unmarshal([]byte(body), &page); err != nil {
-			t.Fatalf("%s: %v", body, err)
-		}
-		if string(page.Next) != want {
-			t.Errorf("next = %q, want %q", page.Next, want)
-		}
 	}
 }
 

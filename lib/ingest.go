@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"regexp"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -29,7 +28,6 @@ const (
 	maxExceptionValue   = 4000
 	maxEventFrames      = 250
 	maxFrameContextLine = 1000
-	maxLogBody          = 8000
 )
 
 // SDKInfo is the "sdk" block of an envelope header or an event.
@@ -49,7 +47,6 @@ type EnvelopeHeader struct {
 type Item struct {
 	Type        string
 	ContentType string
-	ItemCount   int // set for log items
 	Payload     []byte
 }
 
@@ -61,7 +58,6 @@ type Envelope struct {
 
 type itemHeader struct {
 	Type        string `json:"type"`
-	ItemCount   int    `json:"item_count,omitempty"`
 	ContentType string `json:"content_type"`
 	Length      int    `json:"length"`
 }
@@ -78,7 +74,6 @@ func (e *Envelope) Marshal() []byte {
 	for _, item := range e.Items {
 		writeJSONLine(&buf, itemHeader{
 			Type:        item.Type,
-			ItemCount:   item.ItemCount,
 			ContentType: item.ContentType,
 			Length:      len(item.Payload),
 		})
@@ -201,103 +196,6 @@ func NewEventEnvelope(ev *Event) (*Envelope, error) {
 			SDK:     ev.SDK,
 		},
 		Items: []Item{{Type: "event", ContentType: "application/json", Payload: payload}},
-	}, nil
-}
-
-// LogAttribute is a typed log attribute, encoded as {"value": ..., "type": ...}.
-type LogAttribute struct {
-	Value interface{} `json:"value"`
-	Type  string      `json:"type"`
-}
-
-// StringAttribute returns a string-typed log attribute.
-func StringAttribute(v string) LogAttribute {
-	return LogAttribute{Value: v, Type: "string"}
-}
-
-// IntAttribute returns an integer-typed log attribute.
-func IntAttribute(v int) LogAttribute {
-	return LogAttribute{Value: v, Type: "integer"}
-}
-
-// LogRecord is one structured log record in a log item.
-type LogRecord struct {
-	Timestamp  float64                 `json:"timestamp"`
-	Level      string                  `json:"level"`
-	Body       string                  `json:"body"`
-	Attributes map[string]LogAttribute `json:"attributes"`
-}
-
-var logSeverityNumbers = map[string]int{
-	"trace": 1,
-	"debug": 5,
-	"info":  9,
-	"warn":  13,
-	"error": 17,
-	"fatal": 21,
-}
-
-var (
-	// Prose words at word boundaries, plus CamelCase exception class names such as
-	// JSONDecodeError or NullPointerException, which have no boundary before "Error".
-	errorLinePattern = regexp.MustCompile(`(?i:\b(?:error|exception|traceback|fatal|panic)\b)|\w+(?:Error|Exception)\b`)
-	warnLinePattern  = regexp.MustCompile(`(?i)\bwarn(ing)?\b`)
-)
-
-// LogLevelForLine classifies a line of command output as error, warn or info.
-func LogLevelForLine(line string) string {
-	if errorLinePattern.MatchString(line) {
-		return "error"
-	}
-	if warnLinePattern.MatchString(line) {
-		return "warn"
-	}
-	return "info"
-}
-
-// NewLogRecord returns a log record with the given attributes plus the
-// severity and sdk attributes. The body is truncated to 8,000 characters.
-func NewLogRecord(body, level string, ts time.Time, sdkVersion string, attrs map[string]LogAttribute) LogRecord {
-	severity, ok := logSeverityNumbers[level]
-	if !ok {
-		level, severity = "info", logSeverityNumbers["info"]
-	}
-	all := make(map[string]LogAttribute, len(attrs)+4)
-	for k, v := range attrs {
-		all[k] = v
-	}
-	all["sentry.severity_number"] = IntAttribute(severity)
-	all["sentry.severity_text"] = StringAttribute(level)
-	all["sentry.sdk.name"] = StringAttribute(IngestSDKName)
-	all["sentry.sdk.version"] = StringAttribute(sdkVersion)
-	return LogRecord{
-		Timestamp:  float64(ts.Unix()) + float64(ts.Nanosecond())/1e9,
-		Level:      level,
-		Body:       TruncateChars(body, maxLogBody),
-		Attributes: all,
-	}
-}
-
-// NewLogEnvelope wraps log records in an envelope with one log item. The
-// header has no event_id: there is no event in it.
-func NewLogEnvelope(records []LogRecord, sdkVersion string) (*Envelope, error) {
-	payload, err := json.Marshal(struct {
-		Items []LogRecord `json:"items"`
-	}{Items: records})
-	if err != nil {
-		return nil, fmt.Errorf("encode log records: %w", err)
-	}
-	return &Envelope{
-		Header: EnvelopeHeader{
-			SentAt: FormatIngestTime(time.Now()),
-			SDK:    SDKInfo{Name: IngestSDKName, Version: sdkVersion},
-		},
-		Items: []Item{{
-			Type:        "log",
-			ContentType: "application/vnd.sentry.items.log+json",
-			ItemCount:   len(records),
-			Payload:     payload,
-		}},
 	}, nil
 }
 

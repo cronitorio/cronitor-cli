@@ -7,7 +7,6 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -41,13 +40,6 @@ type decodedEvent struct {
 	} `json:"exception"`
 }
 
-type decodedLog struct {
-	Timestamp  float64                           `json:"timestamp"`
-	Level      string                            `json:"level"`
-	Body       string                            `json:"body"`
-	Attributes map[string]map[string]interface{} `json:"attributes"`
-}
-
 // withCaptureTest points pings, log uploads and envelopes at a mock server
 // and restores every global the exec path reads.
 func withCaptureTest(t *testing.T) *testutil.MockAPI {
@@ -57,7 +49,7 @@ func withCaptureTest(t *testing.T) *testutil.MockAPI {
 
 	oldPingHost, oldBase, oldDev := lib.PingHostOverride, lib.BaseURLOverride, dev
 	oldMonitor, oldNoStdout, oldVerbose := monitorCode, noStdoutPassthru, verbose
-	oldCapture, oldShip := captureErrors, shipLogs
+	oldCapture := captureErrors
 	saved := map[string]string{}
 	for _, k := range []string{varApiKey, varPingApiKey, varEnv, varHostname, varLog, varPingApiHost} {
 		saved[k] = viper.GetString(k)
@@ -66,7 +58,7 @@ func withCaptureTest(t *testing.T) *testutil.MockAPI {
 		mock.Close()
 		lib.PingHostOverride, lib.BaseURLOverride, dev = oldPingHost, oldBase, oldDev
 		monitorCode, noStdoutPassthru, verbose = oldMonitor, oldNoStdout, oldVerbose
-		captureErrors, shipLogs = oldCapture, oldShip
+		captureErrors = oldCapture
 		for k, v := range saved {
 			viper.Set(k, v)
 		}
@@ -78,7 +70,7 @@ func withCaptureTest(t *testing.T) *testutil.MockAPI {
 	monitorCode = captureTestMonitor
 	noStdoutPassthru = false
 	verbose = false
-	captureErrors, shipLogs = false, false
+	captureErrors = false
 	viper.Set(varApiKey, "")
 	viper.Set(varPingApiKey, captureTestKey)
 	viper.Set(varEnv, "")
@@ -151,34 +143,6 @@ func onlyEvent(t *testing.T, mock *testutil.MockAPI) decodedEvent {
 	return ev
 }
 
-func logRecords(t *testing.T, mock *testutil.MockAPI) ([]decodedLog, []int) {
-	t.Helper()
-	var records []decodedLog
-	var batchSizes []int
-	for _, items := range envelopes(t, mock) {
-		for _, item := range items {
-			if item.Header["type"] != "log" {
-				t.Fatalf("unexpected item type %v", item.Header["type"])
-			}
-			if item.Header["content_type"] != "application/vnd.sentry.items.log+json" {
-				t.Fatalf("log content_type %v", item.Header["content_type"])
-			}
-			var payload struct {
-				Items []decodedLog `json:"items"`
-			}
-			if err := json.Unmarshal(item.Payload, &payload); err != nil {
-				t.Fatal(err)
-			}
-			if int(item.Header["item_count"].(float64)) != len(payload.Items) {
-				t.Fatalf("item_count %v != %d records", item.Header["item_count"], len(payload.Items))
-			}
-			batchSizes = append(batchSizes, len(payload.Items))
-			records = append(records, payload.Items...)
-		}
-	}
-	return records, batchSizes
-}
-
 func runPingSeries(t *testing.T, mock *testutil.MockAPI) string {
 	t.Helper()
 	for _, req := range mock.AllRequests() {
@@ -236,7 +200,7 @@ func TestCaptureErrorsPythonTraceback(t *testing.T) {
 
 	if ev.Tags["cronitor.monitor"] != captureTestMonitor || ev.Tags["exit_code"] != "1" ||
 		ev.Tags["cronitor.series"] != runPingSeries(t, mock) || ev.Tags["host"] != "worker-7" ||
-		!strings.Contains(ev.Tags["command"], "job.py") {
+		ev.Tags["command"] != filepath.Base(python) {
 		t.Errorf("tags %v", ev.Tags)
 	}
 	if ev.ServerName != "worker-7" || ev.Environment != "staging" {
@@ -313,13 +277,13 @@ func TestCaptureErrorsSuccessSendsNoEvent(t *testing.T) {
 func TestCaptureErrorsNoStdoutSendsNoOutput(t *testing.T) {
 	skipWithoutPosixShell(t)
 	mock := withCaptureTest(t)
-	captureErrors, shipLogs, noStdoutPassthru = true, true, true
+	captureErrors, noStdoutPassthru = true, true
 
 	code := runQuietly(t, "printf 'Traceback (most recent call last):\\n  File \"/app/a.py\", line 1, in <module>\\nSecretError: hunter2\\n'; exit 2")
 	if code != 2 {
 		t.Fatalf("exit code %d", code)
 	}
-	ev := onlyEvent(t, mock) // also proves --ship-logs sent nothing
+	ev := onlyEvent(t, mock)
 	if v := ev.Exception.Values[0]; v.Type != "ExitStatus" || v.Value != "exit status 2" {
 		t.Errorf("with --no-stdout the event must not use output, got %s: %q", v.Type, v.Value)
 	}
@@ -331,28 +295,43 @@ func TestCaptureErrorsNoStdoutSendsNoOutput(t *testing.T) {
 	}
 }
 
-// TestFailureEventCommandTag runs on every platform: it builds the event
-// directly instead of running a command.
+// TestFailureEventCommandTag verifies that the command tag carries only the
+// program basename and never leaks arguments or environment assignments.
 func TestFailureEventCommandTag(t *testing.T) {
 	withCaptureTest(t)
-	const apiKey = "fullapikey0123456789"
-	viper.Set(varApiKey, apiKey)
 
-	ev := buildFailureEvent("", "curl -fsS https://cronitor.link/p/"+captureTestKey+"/nightly-job?state=complete", "run-1", 1, nil, 1761706800)
-	if got, want := ev.Tags["command"], "curl -fsS https://cronitor.link/p/[REDACTED]/nightly-job?state=complete"; got != want {
-		t.Errorf("command tag %q, want %q", got, want)
+	cases := []struct {
+		command string
+		want    string
+		omit    bool
+	}{
+		{"PGPASSWORD=hunter2 /usr/bin/psql -h db.internal -U admin --token=abc", "psql", false},
+		{"FOO=1 BAR=s3cr3t mysql -pSECRET -e 'select 1'", "mysql", false},
+		{"python3 /srv/app/job.py --api-key=supersecret", "python3", false},
+		{"ONLY_ENV=secret", "", true},
+		{"unterminated 'quote --password=secret", "", true},
 	}
-
-	// Redacting first means a key that crosses the cut at 200 characters
-	// is not left half there.
-	long := strings.Repeat("x", 190) + " " + apiKey
-	ev = buildFailureEvent("", long, "run-1", 1, nil, 1761706800)
-	if got, want := ev.Tags["command"], strings.Repeat("x", 190)+" [REDACTED"; got != want {
-		t.Errorf("command tag %q, want %q", got, want)
+	for _, tc := range cases {
+		ev := buildFailureEvent("", tc.command, "run-1", 1, nil, 1761706800)
+		got, ok := ev.Tags["command"]
+		if tc.omit {
+			if ok {
+				t.Errorf("command %q: expected omitted tag, got %q", tc.command, got)
+			}
+			continue
+		}
+		if !ok || got != tc.want {
+			t.Errorf("command %q: tag = %q (present=%v), want %q", tc.command, got, ok, tc.want)
+		}
+		for _, secret := range []string{"hunter2", "s3cr3t", "SECRET", "abc", "supersecret"} {
+			if strings.Contains(got, secret) {
+				t.Errorf("command tag %q leaked secret %q", got, secret)
+			}
+		}
 	}
 
 	noStdoutPassthru = true
-	ev = buildFailureEvent("", "mysql -pSECRET -e 'select 1'", "run-1", 1, nil, 1761706800)
+	ev := buildFailureEvent("", "mysql -pSECRET -e 'select 1'", "run-1", 1, nil, 1761706800)
 	if command, ok := ev.Tags["command"]; ok {
 		t.Errorf("with --no-stdout there must be no command tag, got %q", command)
 	}
@@ -364,7 +343,7 @@ func TestFailureEventCommandTag(t *testing.T) {
 func TestCaptureErrorsWithoutKeySendsNothing(t *testing.T) {
 	skipWithoutPosixShell(t)
 	mock := withCaptureTest(t)
-	captureErrors, shipLogs = true, true
+	captureErrors = true
 	viper.Set(varPingApiKey, "")
 	viper.Set(varApiKey, "")
 
@@ -418,172 +397,19 @@ func TestCaptureFlagsOffSendNoEnvelope(t *testing.T) {
 	}
 }
 
-func TestShipLogsLevelsAndLineNumbers(t *testing.T) {
-	skipWithoutPosixShell(t)
-	mock := withCaptureTest(t)
-	shipLogs = true
-	viper.Set(varEnv, "production")
-
-	command := "echo 'starting job'; echo 'WARNING: disk at 91 percent'; echo; " +
-		"echo 'ERROR: upload failed' >&2; printf 'done'"
-	if code := runQuietly(t, command); code != 0 {
-		t.Fatalf("exit code %d", code)
-	}
-
-	records, _ := logRecords(t, mock)
-	want := []struct {
-		line  int
-		level string
-		body  string
-	}{
-		{1, "info", "starting job"},
-		{2, "warn", "WARNING: disk at 91 percent"},
-		{4, "error", "ERROR: upload failed"},
-		{5, "info", "done"},
-	}
-	if len(records) != len(want) {
-		t.Fatalf("want %d records (blank line skipped), got %+v", len(want), records)
-	}
-	series := runPingSeries(t, mock)
-	severity := map[string]float64{"info": 9, "warn": 13, "error": 17}
-	for i, w := range want {
-		r := records[i]
-		if r.Body != w.body || r.Level != w.level {
-			t.Errorf("record %d = %q (%s), want %q (%s)", i, r.Body, r.Level, w.body, w.level)
-		}
-		attr := func(k string) interface{} { return r.Attributes[k]["value"] }
-		if attr("line") != float64(w.line) || r.Attributes["line"]["type"] != "integer" {
-			t.Errorf("record %d line attribute %v", i, r.Attributes["line"])
-		}
-		if attr("cronitor.monitor") != captureTestMonitor || attr("cronitor.series") != series {
-			t.Errorf("record %d binding %v %v", i, attr("cronitor.monitor"), attr("cronitor.series"))
-		}
-		if attr("sentry.severity_number") != severity[w.level] || attr("sentry.severity_text") != w.level {
-			t.Errorf("record %d severity %v %v", i, attr("sentry.severity_number"), attr("sentry.severity_text"))
-		}
-		if attr("server.address") != "worker-7" || attr("sentry.environment") != "production" ||
-			attr("sentry.sdk.name") != "cronitor-cli" || attr("sentry.sdk.version") != Version {
-			t.Errorf("record %d attributes %v", i, r.Attributes)
-		}
-		if r.Timestamp < float64(time.Now().Add(-time.Minute).Unix()) {
-			t.Errorf("record %d timestamp %v", i, r.Timestamp)
-		}
-	}
-}
-
-func TestShipLogsBatchesAtOneHundredLines(t *testing.T) {
-	skipWithoutPosixShell(t)
-	mock := withCaptureTest(t)
-	shipLogs = true
-
-	if code := runQuietly(t, "for i in $(seq 1 250); do echo \"row $i\"; done"); code != 0 {
-		t.Fatalf("exit code %d", code)
-	}
-	records, sizes := logRecords(t, mock)
-	if len(records) != 250 {
-		t.Fatalf("want 250 records, got %d", len(records))
-	}
-	if len(sizes) < 3 {
-		t.Errorf("250 lines must take at least 3 batches, got %v", sizes)
-	}
-	for _, n := range sizes {
-		if n > 100 {
-			t.Errorf("batch of %d exceeds 100 lines: %v", n, sizes)
-		}
-	}
-	for i, r := range records {
-		if r.Attributes["line"]["value"] != float64(i+1) {
-			t.Fatalf("record %d has line %v", i, r.Attributes["line"]["value"])
-		}
-	}
-}
-
-func TestShipLogsAndCaptureErrorsTogether(t *testing.T) {
-	skipWithoutPosixShell(t)
-	mock := withCaptureTest(t)
-	captureErrors, shipLogs = true, true
-
-	if code := runQuietly(t, "echo working; echo 'fatal: repository not found'; exit 128"); code != 128 {
-		t.Fatalf("exit code %d", code)
-	}
-	var events, logs int
-	for _, items := range envelopes(t, mock) {
-		for _, item := range items {
-			switch item.Header["type"] {
-			case "event":
-				events++
-			case "log":
-				logs++
-			}
-		}
-	}
-	if events != 1 || logs < 1 {
-		t.Errorf("want 1 event and at least 1 log item, got %d events and %d log items", events, logs)
-	}
-}
-
-// TestLogShipperFlushesOnInterval runs on every platform: it feeds the line
-// writer directly instead of running a command.
-func TestLogShipperFlushesOnInterval(t *testing.T) {
-	var mu sync.Mutex
-	var batches [][]lib.LogRecord
-	s := newLogShipper(func(batch []lib.LogRecord) error {
-		mu.Lock()
-		defer mu.Unlock()
-		batches = append(batches, batch)
-		return nil
-	}, map[string]lib.LogAttribute{"cronitor.monitor": lib.StringAttribute("m")})
-
-	s.Write([]byte("first line\nsecond "))
-	s.Write([]byte("half\r\n"))
-
-	deadline := time.Now().Add(3 * time.Second)
-	for {
-		mu.Lock()
-		n := len(batches)
-		mu.Unlock()
-		if n > 0 || time.Now().After(deadline) {
-			break
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
-	mu.Lock()
-	if len(batches) != 1 || len(batches[0]) != 2 {
-		mu.Unlock()
-		t.Fatalf("want one timed batch of 2 records before close, got %v", batches)
-	}
-	if batches[0][1].Body != "second half" {
-		t.Errorf("partial writes must join into one line without CR, got %q", batches[0][1].Body)
-	}
-	mu.Unlock()
-
-	s.Write([]byte("no newline at end"))
-	s.Close()
-	s.Write([]byte("after close\n")) // ignored, must not panic
-
-	mu.Lock()
-	defer mu.Unlock()
-	if len(batches) != 2 || len(batches[1]) != 1 || batches[1][0].Body != "no newline at end" {
-		t.Fatalf("close must flush the trailing partial line, got %v", batches)
-	}
-	if batches[1][0].Attributes["line"].Value != 3 {
-		t.Errorf("line numbers continue across batches, got %v", batches[1][0].Attributes["line"])
-	}
-}
-
 func TestExecArgsAcceptCaptureFlagsInAnyOrder(t *testing.T) {
 	oldArgs, oldParts, oldMonitor := os.Args, commandParts, monitorCode
-	oldCapture, oldShip, oldNoStdout := captureErrors, shipLogs, noStdoutPassthru
+	oldCapture, oldNoStdout := captureErrors, noStdoutPassthru
 	t.Cleanup(func() {
 		os.Args, commandParts, monitorCode = oldArgs, oldParts, oldMonitor
-		captureErrors, shipLogs, noStdoutPassthru = oldCapture, oldShip, oldNoStdout
+		captureErrors, noStdoutPassthru = oldCapture, oldNoStdout
 	})
 
 	// main.go inserts "--" after the first token following "exec", so a
 	// second flag lands after it where cobra no longer parses flags.
-	os.Args = []string{"cronitor", "exec", "--capture-errors", "--", "--ship-logs", "--no-stdout", "nightly-job", "python3", "job.py"}
+	os.Args = []string{"cronitor", "exec", "--capture-errors", "--", "--no-stdout", "nightly-job", "python3", "job.py"}
 	commandParts, monitorCode = nil, ""
-	captureErrors, shipLogs, noStdoutPassthru = false, false, false
+	captureErrors, noStdoutPassthru = false, false
 
 	if err := execCmd.Args(execCmd, nil); err != nil {
 		t.Fatal(err)
@@ -591,43 +417,18 @@ func TestExecArgsAcceptCaptureFlagsInAnyOrder(t *testing.T) {
 	if monitorCode != "nightly-job" || strings.Join(commandParts, " ") != "python3 job.py" {
 		t.Errorf("monitor %q command %q", monitorCode, commandParts)
 	}
-	if !captureErrors || !shipLogs || !noStdoutPassthru {
-		t.Errorf("flags before the key must all apply: capture=%v ship=%v no-stdout=%v", captureErrors, shipLogs, noStdoutPassthru)
+	if !captureErrors || !noStdoutPassthru {
+		t.Errorf("flags before the key must all apply: capture=%v no-stdout=%v", captureErrors, noStdoutPassthru)
 	}
 
 	// Flags after the key belong to the wrapped command.
-	os.Args = []string{"cronitor", "exec", "nightly-job", "--", "grep", "--ship-logs", "x"}
+	os.Args = []string{"cronitor", "exec", "nightly-job", "--", "grep", "--capture-errors", "x"}
 	commandParts, monitorCode = nil, ""
-	captureErrors, shipLogs, noStdoutPassthru = false, false, false
+	captureErrors, noStdoutPassthru = false, false
 	if err := execCmd.Args(execCmd, nil); err != nil {
 		t.Fatal(err)
 	}
-	if shipLogs || strings.Join(commandParts, " ") != "grep --ship-logs x" {
-		t.Errorf("a flag after the key must stay in the command: ship=%v command %q", shipLogs, commandParts)
-	}
-}
-
-func TestLogShipperTimestampsStrictlyIncrease(t *testing.T) {
-	// The read API pages with stamp < before, so lines written in one call must not share a timestamp.
-	var mu sync.Mutex
-	var got []lib.LogRecord
-	s := newLogShipper(func(batch []lib.LogRecord) error {
-		mu.Lock()
-		defer mu.Unlock()
-		got = append(got, batch...)
-		return nil
-	}, nil)
-	s.Write([]byte("one\ntwo\nthree\n"))
-	s.Close()
-
-	mu.Lock()
-	defer mu.Unlock()
-	if len(got) != 3 {
-		t.Fatalf("want 3 records, got %d", len(got))
-	}
-	for i := 1; i < len(got); i++ {
-		if got[i].Timestamp <= got[i-1].Timestamp {
-			t.Errorf("record %d timestamp %f is not after record %d timestamp %f", i, got[i].Timestamp, i-1, got[i-1].Timestamp)
-		}
+	if captureErrors || strings.Join(commandParts, " ") != "grep --capture-errors x" {
+		t.Errorf("a flag after the key must stay in the command: capture=%v command %q", captureErrors, commandParts)
 	}
 }
