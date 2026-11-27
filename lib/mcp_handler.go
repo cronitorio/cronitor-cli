@@ -35,7 +35,7 @@ type CronitorMCPHandler struct {
 	password     string
 	systemPrompt string
 
-	// UseDev points the errors and logs tools at the dev Cronitor API.
+	// UseDev points the error tracking tools at the dev Cronitor API.
 	UseDev bool
 }
 
@@ -260,7 +260,7 @@ func (h *CronitorMCPHandler) RegisterTools(s *server.MCPServer) error {
 	)
 	s.AddTool(tool, h.handleGetInstance)
 
-	// Errors and logs tools (read-only, Cronitor API)
+	// Error tracking tools (read-only, Cronitor API)
 	h.registerReadTools(s)
 
 	return nil

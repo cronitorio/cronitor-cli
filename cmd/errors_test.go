@@ -209,6 +209,12 @@ func TestErrorsList_SinceConflictsWithStart(t *testing.T) {
 	if code != 1 || !strings.Contains(output, "30m, 24h, 7d") {
 		t.Fatalf("exit %d, want 1 with a duration hint:\n%s", code, output)
 	}
+
+	resetErrorsFlags()
+	output, code, _ = executeWithExit("errors", "list", "--app", "not-an-app")
+	if code != 1 || !strings.Contains(output, "app_<16 hex>") || mock.RequestCount() != 0 {
+		t.Fatalf("exit %d, requests %d:\n%s", code, mock.RequestCount(), output)
+	}
 }
 
 func TestErrorsList_JSON(t *testing.T) {
@@ -259,6 +265,11 @@ func TestErrorsRequireAPIKey(t *testing.T) {
 	defer mock.Close()
 	withReadAPITest(t, mock)
 	viper.Set("CRONITOR_API_KEY", "")
+
+	output, code, err := executeWithExit("errors")
+	if err != nil || code != 0 || !strings.Contains(output, "Usage:") {
+		t.Errorf("bare errors without a key: exit %d err %v\n%s", code, err, output)
+	}
 
 	for _, args := range [][]string{{"errors", "apps"}, {"errors", "list"}, {"errors", "get", testGroupID}, {"errors", "events", testGroupID}} {
 		_, _, err := executeWithExit(args...)
@@ -521,6 +532,13 @@ func TestErrorsEvents_JSONAndBadEventID(t *testing.T) {
 	mock.Reset()
 	output, code, _ = executeWithExit("errors", "events", testGroupID, "abc")
 	if code != 1 || !strings.Contains(output, "32 hex characters") || mock.RequestCount() != 0 {
+		t.Fatalf("exit %d, requests %d:\n%s", code, mock.RequestCount(), output)
+	}
+
+	resetErrorsFlags()
+	mock.Reset()
+	output, code, _ = executeWithExit("errors", "events", testGroupID, "--app", "not-an-app")
+	if code != 1 || !strings.Contains(output, "app_<16 hex>") || mock.RequestCount() != 0 {
 		t.Fatalf("exit %d, requests %d:\n%s", code, mock.RequestCount(), output)
 	}
 }

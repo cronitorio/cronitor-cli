@@ -133,7 +133,7 @@ func isScalar(v interface{}) bool {
 
 func isSecretFieldKey(k string) bool {
 	switch strings.ToLower(k) {
-	case "api_key", "apikey", "token", "secret", "password", "authorization", "access_token", "bot_token":
+	case "api_key", "apikey", "token", "secret", "password", "authorization", "access_token", "bot_token", "dsn":
 		return true
 	}
 	lower := strings.ToLower(k)

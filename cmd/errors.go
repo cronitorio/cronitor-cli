@@ -110,8 +110,13 @@ Examples:
 			failAndExit(err.Error())
 			return
 		}
+		app, err := optionalErrorAppArg(errorsApp)
+		if err != nil {
+			failAndExit(err.Error())
+			return
+		}
 		q := lib.ErrorGroupQuery{
-			App:      errorsApp,
+			App:      app,
 			Env:      errorsEnv,
 			Status:   errorsStatus,
 			Level:    errorsLevel,
@@ -280,9 +285,14 @@ Examples:
 			return
 		}
 
+		app, err := optionalErrorAppArg(errorsApp)
+		if err != nil {
+			failAndExit(err.Error())
+			return
+		}
 		q := lib.ErrorEventQuery{
 			Env:    errorsEnv,
-			App:    errorsApp,
+			App:    app,
 			Cursor: errorsCursor,
 			Limit:  errorsLimit,
 		}
@@ -399,10 +409,21 @@ func errorGroupArg(arg string) string {
 	return key
 }
 
+// optionalErrorAppArg validates and normalizes a non-empty --app filter value.
+func optionalErrorAppArg(app string) (string, error) {
+	if app == "" {
+		return "", nil
+	}
+	return lib.NormalizeErrorAppID(app)
+}
+
 // readCommandPreRun checks for an API key and a valid --format before any
 // errors subcommand runs.
 func readCommandPreRun(format *string) func(cmd *cobra.Command, args []string) error {
 	return func(cmd *cobra.Command, args []string) error {
+		if cmd == errorsCmd {
+			return nil
+		}
 		if len(viper.GetString(varApiKey)) < 10 {
 			return errors.New("API key required. Run 'cronitor configure' or use --api-key flag")
 		}

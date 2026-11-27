@@ -4,14 +4,13 @@ import (
 	"bytes"
 	"fmt"
 	"os"
-	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/cronitorio/cronitor-cli/lib"
-	"github.com/kballard/go-shellquote"
 	"github.com/spf13/viper"
 )
 
@@ -119,20 +118,36 @@ func buildFailureEvent(output, command, series string, exitCode int, runErr erro
 	return ev
 }
 
+var strictEnvAssignmentPattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*=[^;&|<>()` + "`" + `$\s]*$`)
+
+const forbiddenProgramChars = "=;&|<>()`$\n\r"
+
 // commandProgramName returns the basename of the first token of command
-// that is not a NAME=value environment assignment, or "" if command cannot
-// be split or has no such token.
+// that is not a strict NAME=value environment assignment, or "" if command
+// has unbalanced quotes, shell metacharacters, or no clean program token.
 func commandProgramName(command string) string {
-	tokens, err := shellquote.Split(command)
-	if err != nil {
+	tokens, ok := splitCommandTokens(command)
+	if !ok {
 		return ""
 	}
 	for _, tok := range tokens {
-		if tok == "" || isEnvAssignment(tok) {
-			continue
+		if tok == "" {
+			return ""
 		}
-		base := filepath.Base(tok)
-		if base == "" || base == "." || base == ".." || base == string(filepath.Separator) {
+		if strings.ContainsRune(tok, '=') {
+			if strictEnvAssignmentPattern.MatchString(tok) {
+				continue
+			}
+			return ""
+		}
+		if strings.HasPrefix(tok, "-") || strings.ContainsAny(tok, forbiddenProgramChars) {
+			return ""
+		}
+		base := tok
+		if i := strings.LastIndexAny(base, `/\`); i >= 0 {
+			base = base[i+1:]
+		}
+		if base == "" || base == "." || base == ".." || strings.HasPrefix(base, "-") {
 			return ""
 		}
 		return lib.TruncateChars(base, maxTagValue)
@@ -140,24 +155,46 @@ func commandProgramName(command string) string {
 	return ""
 }
 
-func isEnvAssignment(tok string) bool {
-	eq := strings.IndexByte(tok, '=')
-	if eq <= 0 {
-		return false
-	}
-	name := tok[:eq]
-	for i := 0; i < len(name); i++ {
-		c := name[i]
-		isAlpha := (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c == '_'
-		isDigit := c >= '0' && c <= '9'
-		if i == 0 && !isAlpha {
-			return false
+// splitCommandTokens splits command on spaces and tabs while honoring single
+// and double quotes without backslash unescaping so Windows paths stay intact.
+func splitCommandTokens(command string) ([]string, bool) {
+	var tokens []string
+	var cur strings.Builder
+	inToken := false
+	var quote byte
+
+	for i := 0; i < len(command); i++ {
+		c := command[i]
+		if quote != 0 {
+			if c == quote {
+				quote = 0
+			} else {
+				cur.WriteByte(c)
+			}
+			continue
 		}
-		if i > 0 && !isAlpha && !isDigit {
-			return false
+		switch c {
+		case ' ', '\t':
+			if inToken {
+				tokens = append(tokens, cur.String())
+				cur.Reset()
+				inToken = false
+			}
+		case '\'', '"':
+			quote = c
+			inToken = true
+		default:
+			cur.WriteByte(c)
+			inToken = true
 		}
 	}
-	return true
+	if quote != 0 {
+		return nil, false
+	}
+	if inToken {
+		tokens = append(tokens, cur.String())
+	}
+	return tokens, true
 }
 
 func outputTail(output string) string {

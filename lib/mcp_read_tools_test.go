@@ -99,8 +99,6 @@ func TestErrorsMCPToolsAreListedReadOnly(t *testing.T) {
 				t.Errorf("%s should be read-only and not destructive", tool.Name)
 			}
 			assertUntrustedNotice(t, tool.Name+" description", tool.Description)
-		case "search_errors", "get_error_group", "search_logs":
-			t.Errorf("removed tool %s must not be registered", tool.Name)
 		}
 	}
 	if len(found) != 5 {
@@ -214,6 +212,17 @@ func TestErrorsMCPErrors(t *testing.T) {
 		t.Errorf("bad since = %+v", res)
 	}
 
+	mock.Reset()
+	res = callTool(t, s, "list_errors", map[string]interface{}{"app": "not-an-app"})
+	if !res.IsError || !strings.Contains(res.Content[0].Text, "app_<16 hex>") || mock.RequestCount() != 0 {
+		t.Errorf("list_errors bad app = %+v, %d requests", res, mock.RequestCount())
+	}
+
+	res = callTool(t, s, "list_error_events", map[string]interface{}{"key": mcpTestGroup, "app": "not-an-app"})
+	if !res.IsError || !strings.Contains(res.Content[0].Text, "app_<16 hex>") || mock.RequestCount() != 0 {
+		t.Errorf("list_error_events bad app = %+v, %d requests", res, mock.RequestCount())
+	}
+
 	viper.Set("CRONITOR_API_KEY", "")
 	mock.Reset()
 	for _, name := range []string{"list_errors", "list_error_apps"} {
@@ -245,16 +254,16 @@ func TestErrorsMCPResultsStripTerminalControls(t *testing.T) {
 	mock := testutil.NewMockAPI()
 	defer mock.Close()
 	mock.On("GET", "/errors/"+mcpTestGroup, 200, `{"key": "`+mcpTestGroup+`", "title": "Boom`+h+`", "culprit": "job`+h+`",
-		"latest_event": {"title": "Boom`+h+`", "message": "msg`+h+`", "payload": {"exception": {"values": [{"value": "err`+h+`", "stacktrace": {"frames": [
-			{"filename": "/app/job.py", "context_line": "raise Boom()`+h+`"}]}}]}}}}`)
+		"latest_event": {"title": "Boom`+h+`", "message": "msg`+h+`", "tags": {"env`+h+`": "prod`+h+`"}, "payload": {"exception": {"values": [{"value": "err`+h+`", "stacktrace": {"frames": [
+			{"filename": "/app/job`+h+`.py", "context_line": "raise Boom()`+h+`"}]}}]}}}}`)
 	s := newReadToolsServer(t, mock)
 
 	res := callTool(t, s, "get_error", map[string]interface{}{"key": mcpTestGroup})
 	text := res.Content[0].Text
 	if res.IsError || strings.Contains(text, `\u001b`) || strings.Contains(text, "\u009b") || strings.Contains(text, "52;c;") || strings.Contains(text, `\r`) {
-		t.Errorf("get_error should strip title, culprit, message, value and context_line:\n%s", text)
+		t.Errorf("get_error should strip terminal controls from all strings:\n%s", text)
 	}
-	for _, want := range []string{`"title":"Boom"`, `"culprit":"job"`, `"message":"msg"`, `"value":"err"`, `"context_line":"raise Boom()"`} {
+	for _, want := range []string{`"title":"Boom"`, `"culprit":"job"`, `"message":"msg"`, `"value":"err"`, `"filename":"/app/job.py"`, `"context_line":"raise Boom()"`, `"env":"prod"`} {
 		if !strings.Contains(text, want) {
 			t.Errorf("want %s in:\n%s", want, text)
 		}

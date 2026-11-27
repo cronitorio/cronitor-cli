@@ -308,12 +308,26 @@ func TestFailureEventCommandTag(t *testing.T) {
 		{"PGPASSWORD=hunter2 /usr/bin/psql -h db.internal -U admin --token=abc", "psql", false},
 		{"FOO=1 BAR=s3cr3t mysql -pSECRET -e 'select 1'", "mysql", false},
 		{"python3 /srv/app/job.py --api-key=supersecret", "python3", false},
+		{"PGPASSWORD=x psql -h db", "psql", false},
+		{`C:\secrets\app.exe --pw x`, "app.exe", false},
+		{`"C:\Program Files\App\app.exe" --pw x`, "app.exe", false},
+		{`"/opt/my app/run.sh" --token x`, "run.sh", false},
 		{"ONLY_ENV=secret", "", true},
 		{"unterminated 'quote --password=secret", "", true},
+		{"FOO=1;mysql -pSUPERSECRET", "", true},
+		{"FOO=1&&curl --token=SECRET", "", true},
+		{"true;API_KEY=sk_live_123", "", true},
+		{"/usr/bin/true&&SECRET=hunter2", "", true},
+		{"--password=x", "", true},
 	}
 	for _, tc := range cases {
 		ev := buildFailureEvent("", tc.command, "run-1", 1, nil, 1761706800)
 		got, ok := ev.Tags["command"]
+		for _, secret := range []string{"hunter2", "s3cr3t", "SECRET", "SUPERSECRET", "sk_live_123", "abc", "supersecret", "secrets"} {
+			if strings.Contains(got, secret) {
+				t.Errorf("command tag %q leaked secret %q", got, secret)
+			}
+		}
 		if tc.omit {
 			if ok {
 				t.Errorf("command %q: expected omitted tag, got %q", tc.command, got)
@@ -322,11 +336,6 @@ func TestFailureEventCommandTag(t *testing.T) {
 		}
 		if !ok || got != tc.want {
 			t.Errorf("command %q: tag = %q (present=%v), want %q", tc.command, got, ok, tc.want)
-		}
-		for _, secret := range []string{"hunter2", "s3cr3t", "SECRET", "abc", "supersecret"} {
-			if strings.Contains(got, secret) {
-				t.Errorf("command tag %q leaked secret %q", got, secret)
-			}
 		}
 	}
 
