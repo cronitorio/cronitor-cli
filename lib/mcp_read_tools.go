@@ -76,7 +76,7 @@ func (h *CronitorMCPHandler) registerReadTools(s *server.MCPServer) {
 	)
 	s.AddTool(mcp.NewTool("get_error_event", opts...), h.handleGetErrorEvent)
 
-	opts = readToolOptions("List Error Apps and their Sentry-compatible DSNs. Returns {page, page_count, page_size, total_count, data: [app]}.")
+	opts = readToolOptions("List Error Apps and their Sentry-compatible DSNs (masked for API keys without errors:write). Returns {page, page_count, page_size, total_count, data: [app]}.")
 	opts = append(opts,
 		mcp.WithNumber("page", mcp.Description("Page number, from 1")),
 		mcp.WithNumber("page_size", mcp.Description("Apps per page (default 50, max 200)")),

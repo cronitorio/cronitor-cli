@@ -328,7 +328,8 @@ var errorsAppsCmd = &cobra.Command{
 	Long: `List Error Apps configured for your organization.
 
 DSNs contain an ingest key, so they are omitted from the table; pass --json
-(or --format json) to print full DSNs.
+(or --format json) to print them. API keys without the errors:write scope
+receive masked DSNs.
 
 Examples:
   cronitor errors apps

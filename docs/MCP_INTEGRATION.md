@@ -242,7 +242,7 @@ Get a single event with its scrubbed payload (stack trace, breadcrumbs, contexts
 **Parameters:** `key` (required), `event_id` (required, 32-character hex)
 
 #### list_error_apps
-List Error Apps and their Sentry-compatible DSNs.
+List Error Apps and their Sentry-compatible DSNs. DSNs are masked for API keys without the `errors:write` scope.
 
 **Parameters:** `page`, `page_size`
 
