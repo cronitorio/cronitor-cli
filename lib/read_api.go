@@ -251,6 +251,11 @@ func ErrorGroupPath(key string) string {
 	return ErrorGroupsPath + "/" + url.PathEscape(key)
 }
 
+// ErrorAppPath is the path of one Error App.
+func ErrorAppPath(key string) string {
+	return ErrorAppsPath + "/" + url.PathEscape(key)
+}
+
 // ErrorEventsPath is the path of a group's event list.
 func ErrorEventsPath(key string) string {
 	return ErrorGroupPath(key) + "/events"

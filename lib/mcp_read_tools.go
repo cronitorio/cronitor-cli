@@ -84,6 +84,22 @@ func (h *CronitorMCPHandler) registerReadTools(s *server.MCPServer) {
 	s.AddTool(mcp.NewTool("list_error_apps", opts...), h.handleListErrorApps)
 }
 
+func deleteErrorAppToolOptions(description string) []mcp.ToolOption {
+	return []mcp.ToolOption{
+		mcp.WithDescription(description),
+		mcp.WithReadOnlyHintAnnotation(false),
+		mcp.WithDestructiveHintAnnotation(true),
+		mcp.WithIdempotentHintAnnotation(true),
+		mcp.WithOpenWorldHintAnnotation(true),
+	}
+}
+
+func (h *CronitorMCPHandler) registerErrorWriteTools(s *server.MCPServer) {
+	opts := deleteErrorAppToolOptions("Delete an Error App, its error groups, and its stored error events. This cannot be undone. Alerts watching only this app are also deleted. Requires an API key with the errors:write scope.")
+	opts = append(opts, mcp.WithString("key", mcp.Required(), mcp.Description("Error App key (app_<16 hex>)")))
+	s.AddTool(mcp.NewTool("delete_error_app", opts...), h.handleDeleteErrorApp)
+}
+
 // toolStart resolves the since/start arguments into start=.
 func toolStart(req mcp.CallToolRequest) (string, error) {
 	since := req.GetString("since", "")
@@ -198,4 +214,31 @@ func (h *CronitorMCPHandler) readAPIGet(path string, params map[string]string) (
 		return mcp.NewToolResultError(msg), nil
 	}
 	return mcp.NewToolResultText(string(StripControlJSON(resp.Body))), nil
+}
+
+func (h *CronitorMCPHandler) handleDeleteErrorApp(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+	key, err := NormalizeErrorAppID(req.GetString("key", ""))
+	if err != nil {
+		return mcp.NewToolResultError(err.Error()), nil
+	}
+	if len(viper.GetString("CRONITOR_API_KEY")) < 10 {
+		return mcp.NewToolResultError("CRONITOR_API_KEY is not configured. Run 'cronitor configure' with an API key that has the errors:write scope, or set CRONITOR_API_KEY in the MCP server's environment."), nil
+	}
+	client := NewAPIClient(h.UseDev, nil)
+	client.UserAgent = "CronitorCLI MCP"
+	resp, err := client.DELETE(ErrorAppPath(key), nil, nil)
+	if err != nil {
+		return mcp.NewToolResultError(fmt.Sprintf("Cronitor API request failed: %v", err)), nil
+	}
+	if resp.IsSuccess() {
+		return mcp.NewToolResultText(fmt.Sprintf(`{"key":%q,"deleted":true}`, key)), nil
+	}
+	msg := fmt.Sprintf("Cronitor API error %d: %s", resp.StatusCode, resp.ParseError())
+	if resp.StatusCode == 403 {
+		msg += " (delete_error_app needs an API key with the errors:write scope)"
+	}
+	if resp.StatusCode == 404 && resp.ParseError() == "" {
+		msg = "Cronitor API error 404: Error app not found"
+	}
+	return mcp.NewToolResultError(msg), nil
 }

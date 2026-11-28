@@ -99,10 +99,16 @@ func TestErrorsMCPToolsAreListedReadOnly(t *testing.T) {
 				t.Errorf("%s should be read-only and not destructive", tool.Name)
 			}
 			assertUntrustedNotice(t, tool.Name+" description", tool.Description)
+		case "delete_error_app":
+			found[tool.Name] = true
+			a := tool.Annotations
+			if a.ReadOnlyHint == nil || *a.ReadOnlyHint || a.DestructiveHint == nil || !*a.DestructiveHint {
+				t.Errorf("%s should be destructive and not read-only", tool.Name)
+			}
 		}
 	}
-	if len(found) != 5 {
-		t.Errorf("found tools %v, want all five", found)
+	if len(found) != 6 {
+		t.Errorf("found tools %v, want the five read tools and delete_error_app", found)
 	}
 }
 

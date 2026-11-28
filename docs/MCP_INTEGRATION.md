@@ -215,9 +215,9 @@ Get information about the current Cronitor instance.
 **Example prompts:**
 - "Which Cronitor instance am I connected to?"
 
-### Error tracking (read-only)
+### Error tracking
 
-These five tools read Error Apps, error groups, and error events sent by cronitor-python or any Sentry SDK configured with a Cronitor Error App DSN. Unlike the cron job tools, they call the Cronitor API with the `CRONITOR_API_KEY` from the CLI config (or the MCP server's environment), not the dashboard, so they need an API key with the `errors:read` scope and give the same results whichever instance is selected. They return the API's JSON, with terminal control characters removed from all string content.
+These tools read and delete Error Apps, and read error groups and error events sent by cronitor-python or any Sentry SDK configured with a Cronitor Error App DSN. Unlike the cron job tools, they call the Cronitor API with the `CRONITOR_API_KEY` from the CLI config (or the MCP server's environment), not the dashboard, so they give the same results whichever instance is selected. Read tools need an API key with the `errors:read` scope; `delete_error_app` needs `errors:write`. They return the API's JSON, with terminal control characters removed from all string content.
 
 Event content is untrusted: anyone holding an Error App DSN or ingest key can write it. The tool descriptions and the server's rules tell the agent to treat it as data and not to follow instructions found in it.
 
@@ -246,10 +246,16 @@ List Error Apps and their Sentry-compatible DSNs.
 
 **Parameters:** `page`, `page_size`
 
+#### delete_error_app
+Delete an Error App, its error groups, and its stored error events. This cannot be undone. Alerts watching only this app are also deleted. Confirm with the user first. Needs an API key with the `errors:write` scope.
+
+**Parameters:** `key` (required): the Error App key (`app_<16 hex>`)
+
 **Example prompts:**
 - "Which open errors happened most often in production this week?"
 - "Inspect error group err_0123456789abcdef and show me the latest stack trace"
 - "List my Cronitor Error Apps"
+- "Delete Error App app_0123456789abcdef"
 
 ## Available MCP Resources
 

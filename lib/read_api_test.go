@@ -74,6 +74,10 @@ func TestErrorsPaths(t *testing.T) {
 	if got := lib.ErrorEventPath(g, e); got != "/errors/"+g+"/events/"+e {
 		t.Errorf("ErrorEventPath = %q", got)
 	}
+	a := "app_0123456789abcdef"
+	if got := lib.ErrorAppPath(a); got != "/error-apps/"+a {
+		t.Errorf("ErrorAppPath = %q", got)
+	}
 }
 
 func TestErrorsNormalizeGroupID(t *testing.T) {

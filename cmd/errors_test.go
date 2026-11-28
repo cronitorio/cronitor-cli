@@ -131,6 +131,59 @@ func TestErrorsApps_TableAndJSON(t *testing.T) {
 	assertContainsAll(t, output, `"dsn": "https://0123456789abcdef0123456789abcdef@cronitor.link/1"`)
 }
 
+func TestErrorsAppsDelete_Success(t *testing.T) {
+	mock := testutil.NewMockAPI()
+	defer mock.Close()
+	mock.On("DELETE", "/error-apps/"+testAppID, 204, "")
+	withReadAPITest(t, mock)
+	oldLine := readLineFn
+	t.Cleanup(func() { readLineFn = oldLine })
+	readLineFn = func(string) (string, error) {
+		t.Error("--yes must not prompt")
+		return "n", nil
+	}
+
+	output, code, err := executeWithExit("errors", "apps", "delete", testAppID, "--yes")
+	if err != nil || code != 0 {
+		t.Fatalf("exit %d err %v\n%s", code, err, output)
+	}
+	req := mock.LastRequest()
+	if req.Method != "DELETE" || req.Path != "/error-apps/"+testAppID {
+		t.Fatalf("got %s %s, want DELETE /error-apps/%s", req.Method, req.Path, testAppID)
+	}
+	assertBasicAuthKey(t, req)
+	assertContainsAll(t, output, "Error app '"+testAppID+"' deleted")
+}
+
+func TestErrorsAppsDelete_APIErrors(t *testing.T) {
+	cases := []struct {
+		status int
+		body   string
+		want   []string
+	}{
+		{403, `{"detail": "You do not have permission to perform this action."}`, []string{"API Error (403)", "errors:write"}},
+		{404, `{"error": "Error app not found"}`, []string{"API Error (404): Error app not found"}},
+	}
+	for _, tc := range cases {
+		t.Run(fmt.Sprint(tc.status), func(t *testing.T) {
+			mock := testutil.NewMockAPI()
+			defer mock.Close()
+			mock.On("DELETE", "/error-apps/"+testAppID, tc.status, tc.body)
+			withReadAPITest(t, mock)
+
+			output, code, _ := executeWithExit("errors", "apps", "delete", testAppID, "--yes")
+			if code != 1 {
+				t.Fatalf("exit %d, want 1:\n%s", code, output)
+			}
+			assertContainsAll(t, output, tc.want...)
+			req := mock.LastRequest()
+			if req.Method != "DELETE" || req.Path != "/error-apps/"+testAppID {
+				t.Fatalf("got %s %s, want DELETE /error-apps/%s", req.Method, req.Path, testAppID)
+			}
+		})
+	}
+}
+
 func TestErrorsList_TableAndQuery(t *testing.T) {
 	mock := testutil.NewMockAPI()
 	defer mock.Close()

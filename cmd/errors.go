@@ -24,10 +24,12 @@ Error groups aggregate matching exceptions and capture_message events by
 fingerprint and are identified by an opaque key (err_<16 hex>). Error Apps
 are identified by app_<16 hex>.
 
-Needs an API key with the errors:read scope.
+Read commands need an API key with the errors:read scope. Deleting an
+Error App needs errors:write.
 
 Examples:
   cronitor errors apps
+  cronitor errors apps delete app_0123456789abcdef
   cronitor errors list
   cronitor errors list --app app_0123456789abcdef --since 24h
   cronitor errors list --status open --level error --order-by -event_count
@@ -43,19 +45,20 @@ var (
 	errorsJSON   bool
 	errorsFormat string
 	// list, events, and apps filters
-	errorsApp      string
-	errorsEnv      string
-	errorsStatus   string
-	errorsLevel    string
-	errorsSince    string
-	errorsStart    string
-	errorsEnd      string
-	errorsSearch   string
-	errorsOrderBy  string
-	errorsPage     int
-	errorsPageSize int
-	errorsCursor   string
-	errorsLimit    int
+	errorsApp           string
+	errorsEnv           string
+	errorsStatus        string
+	errorsLevel         string
+	errorsSince         string
+	errorsStart         string
+	errorsEnd           string
+	errorsSearch        string
+	errorsOrderBy       string
+	errorsPage          int
+	errorsPageSize      int
+	errorsCursor        string
+	errorsLimit         int
+	errorsAppsDeleteYes bool
 )
 
 func resetErrorsFlags() {
@@ -74,6 +77,7 @@ func resetErrorsFlags() {
 	errorsPageSize = 0
 	errorsCursor = ""
 	errorsLimit = 0
+	errorsAppsDeleteYes = false
 }
 
 func init() {
@@ -396,6 +400,49 @@ func init() {
 	af := errorsAppsCmd.Flags()
 	af.IntVar(&errorsPage, "page", 1, "Page number")
 	af.IntVar(&errorsPageSize, "page-size", 0, "Apps per page (default 50, max 200)")
+
+	errorsAppsCmd.AddCommand(errorsAppsDeleteCmd)
+	errorsAppsDeleteCmd.Flags().BoolVarP(&errorsAppsDeleteYes, "yes", "y", false, "Delete without prompting")
+}
+
+// --- APPS DELETE ---
+var errorsAppsDeleteCmd = &cobra.Command{
+	Use:   "delete <app_key>",
+	Short: "Delete an Error App",
+	Long: `Delete an Error App, its error groups, and its stored error events.
+This cannot be undone. Alerts watching only this app are deleted too.
+
+Asks for confirmation unless --yes is set. Needs an API key with the
+errors:write scope.
+
+Examples:
+  cronitor errors apps delete app_0123456789abcdef
+  cronitor errors apps delete app_0123456789abcdef --yes`,
+	Args: cobra.ExactArgs(1),
+	Run: func(cmd *cobra.Command, args []string) {
+		key, err := lib.NormalizeErrorAppID(args[0])
+		if err != nil {
+			failAndExit(err.Error())
+			return
+		}
+		prompt := fmt.Sprintf("Deleting Error App %s also deletes its error events, and alerts watching only this app. This cannot be undone.\nDelete Error App %s?", key, key)
+		if err := confirmAccountChange(prompt, errorsAppsDeleteYes); err != nil {
+			failAndExit(fmt.Sprintf("Error app '%s' not deleted: %s", key, err))
+			return
+		}
+
+		client := lib.NewAPIClient(dev, log)
+		resp, err := client.DELETE(lib.ErrorAppPath(key), nil, nil)
+		if err != nil {
+			failAndExit(fmt.Sprintf("Failed to delete error app: %s", err))
+			return
+		}
+		if resp.IsSuccess() {
+			fmt.Printf("Error app '%s' deleted\n", key)
+			return
+		}
+		failDeleteErrorApp(resp)
+	},
 }
 
 // errorGroupArg validates an error group key argument and exits if invalid.
@@ -459,6 +506,18 @@ func failReadAPI(resp *lib.APIResponse) {
 	msg := fmt.Sprintf("API Error (%d): %s", resp.StatusCode, resp.ParseError())
 	if resp.StatusCode == 403 {
 		msg += " (errors commands need an API key with the errors:read scope)"
+	}
+	failAndExit(msg)
+}
+
+func failDeleteErrorApp(resp *lib.APIResponse) {
+	apiErr := resp.ParseError()
+	if resp.StatusCode == 404 && apiErr == "" {
+		apiErr = "Error app not found"
+	}
+	msg := fmt.Sprintf("API Error (%d): %s", resp.StatusCode, apiErr)
+	if resp.StatusCode == 403 {
+		msg += " (deleting an error app needs an API key with the errors:write scope)"
 	}
 	failAndExit(msg)
 }
