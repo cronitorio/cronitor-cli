@@ -131,7 +131,7 @@ Examples:
 			PageSize: errorsPageSize,
 		}
 
-		client := lib.NewAPIClient(dev, log)
+		client := lib.NewAPIClient(dev, errorsLog)
 		resp, err := client.GET(lib.ErrorGroupsPath, q.Params())
 		if err != nil {
 			failAndExit(fmt.Sprintf("Failed to list error groups: %s", err))
@@ -215,7 +215,7 @@ Examples:
 	Args: cobra.ExactArgs(1),
 	Run: func(cmd *cobra.Command, args []string) {
 		key := errorGroupArg(args[0])
-		client := lib.NewAPIClient(dev, log)
+		client := lib.NewAPIClient(dev, errorsLog)
 		resp, err := client.GET(lib.ErrorGroupPath(key), nil)
 		if err != nil {
 			failAndExit(fmt.Sprintf("Failed to get error group: %s", err))
@@ -258,7 +258,7 @@ Examples:
 	Args: cobra.RangeArgs(1, 2),
 	Run: func(cmd *cobra.Command, args []string) {
 		key := errorGroupArg(args[0])
-		client := lib.NewAPIClient(dev, log)
+		client := lib.NewAPIClient(dev, errorsLog)
 
 		if len(args) == 2 {
 			eventID, err := lib.NormalizeErrorEventID(args[1])
@@ -341,7 +341,7 @@ Examples:
 			Page:     errorsPage,
 			PageSize: errorsPageSize,
 		}
-		client := lib.NewAPIClient(dev, log)
+		client := lib.NewAPIClient(dev, errorsLog)
 		resp, err := client.GET(lib.ErrorAppsPath, q.Params())
 		if err != nil {
 			failAndExit(fmt.Sprintf("Failed to list error apps: %s", err))
@@ -432,7 +432,7 @@ Examples:
 			return
 		}
 
-		client := lib.NewAPIClient(dev, log)
+		client := lib.NewAPIClient(dev, errorsLog)
 		resp, err := client.DELETE(lib.ErrorAppPath(key), nil, nil)
 		if err != nil {
 			failAndExit(fmt.Sprintf("Failed to delete error app: %s", err))
@@ -610,4 +610,13 @@ func relativeTime(stamp string, now time.Time) string {
 		return fmt.Sprintf("%dh ago", int(d/time.Hour))
 	}
 	return fmt.Sprintf("%dd ago", int(d/(24*time.Hour)))
+}
+
+// errorsLog strips terminal control sequences from verbose output before log
+// re-encodes the body: json.Marshal writes C1 controls from event content raw.
+func errorsLog(msg string) {
+	if idx := strings.Index(msg, "{"); idx >= 0 {
+		msg = msg[:idx] + string(lib.StripControlJSON([]byte(msg[idx:])))
+	}
+	log(lib.StripControlMultiline(msg))
 }

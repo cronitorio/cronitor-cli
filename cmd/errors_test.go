@@ -669,3 +669,21 @@ func TestErrorsRenderingStripsTerminalControls(t *testing.T) {
 		assertContainsAll(t, output, tc.want...)
 	}
 }
+
+
+func TestErrorsList_VerboseStripsControlSequences(t *testing.T) {
+	mock := testutil.NewMockAPI()
+	defer mock.Close()
+	mock.On("GET", "/errors", 200, `{"data":[{"key":"err_a95936e78b4b51bf","title":"Boom\u009b2J\u009d52;c;Y3VybA==\u009c","level":"error","environments":[]}],"page":1,"page_count":1,"page_size":50,"total_count":1}`)
+	withReadAPITest(t, mock)
+	verbose = true
+	t.Cleanup(func() { verbose = false })
+
+	output, code, err := executeWithExit("errors", "list")
+	if err != nil || code != 0 {
+		t.Fatalf("exit %d err %v\n%s", code, err, output)
+	}
+	if strings.ContainsAny(output, "\u009b\u009d\u009c") || strings.Contains(output, "Y3VybA==") {
+		t.Errorf("verbose output kept control sequences:\n%q", output)
+	}
+}
