@@ -8,7 +8,7 @@ import (
 	"unicode/utf8"
 )
 
-// Error events are written by whoever holds an Error App DSN. Their text
+// Error events are written by whoever holds an Error App ingest key. Their text
 // is stripped of terminal controls before the CLI prints it or the MCP
 // server hands it to an agent.
 

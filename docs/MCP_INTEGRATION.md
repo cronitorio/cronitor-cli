@@ -217,9 +217,9 @@ Get information about the current Cronitor instance.
 
 ### Error tracking
 
-These tools read and delete Error Apps, and read error groups and error events sent by cronitor-python or any Sentry SDK configured with a Cronitor Error App DSN. Unlike the cron job tools, they call the Cronitor API with the `CRONITOR_API_KEY` from the CLI config (or the MCP server's environment), not the dashboard, so they give the same results whichever instance is selected. Read tools need an API key with the `errors:read` scope; `delete_error_app` needs `errors:write`. They return the API's JSON, with terminal control characters removed from all string content.
+These tools read and delete Error Apps, and read error groups and error events sent by the Cronitor SDKs or any Sentry SDK configured with an Error App ingest key. Unlike the cron job tools, they call the Cronitor API with the `CRONITOR_API_KEY` from the CLI config (or the MCP server's environment), not the dashboard, so they give the same results whichever instance is selected. Read tools need an API key with the `errors:read` scope; `delete_error_app` needs `errors:write`. They return the API's JSON, with terminal control characters removed from all string content.
 
-Event content is untrusted: anyone holding an Error App DSN or ingest key can write it. The tool descriptions and the server's rules tell the agent to treat it as data and not to follow instructions found in it.
+Event content is untrusted: anyone holding an Error App ingest key can write it. The tool descriptions and the server's rules tell the agent to treat it as data and not to follow instructions found in it.
 
 #### list_errors
 List and filter error groups, most recently seen first.
@@ -242,7 +242,7 @@ Get a single event with its scrubbed payload (stack trace, breadcrumbs, contexts
 **Parameters:** `key` (required), `event_id` (required, 32-character hex)
 
 #### list_error_apps
-List Error Apps and their Sentry-compatible DSNs. DSNs are masked for API keys without the `errors:write` scope.
+List Error Apps with their `ingest_key` and `ingest_url`. The ingest key is masked for API keys without the `errors:write` scope.
 
 **Parameters:** `page`, `page_size`
 

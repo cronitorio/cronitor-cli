@@ -28,11 +28,12 @@ type ResourceRef struct {
 
 // ErrorApp is one row of GET /api/error-apps.
 type ErrorApp struct {
-	Key     string `json:"key"`
-	Name    string `json:"name"`
-	DSN     string `json:"dsn"`
-	Created string `json:"created"`
-	Updated string `json:"updated"`
+	Key       string `json:"key"`
+	Name      string `json:"name"`
+	IngestKey string `json:"ingest_key"`
+	IngestURL string `json:"ingest_url"`
+	Created   string `json:"created"`
+	Updated   string `json:"updated"`
 }
 
 // ErrorAppPage is the GET /api/error-apps response.

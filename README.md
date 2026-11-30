@@ -175,10 +175,10 @@ cronitor issue bulk --action delete --issues KEY1,KEY2   # Bulk actions
 
 #### Errors
 
-Error Apps, error groups, and events sent by cronitor-python or any Sentry SDK configured with a Cronitor Error App DSN.
+Error Apps, error groups, and events sent by the Cronitor SDKs or any Sentry SDK configured with an Error App ingest key.
 
 ```bash
-cronitor errors apps                                     # List Error Apps (--json prints DSNs, masked without errors:write)
+cronitor errors apps                                     # List Error Apps (--json prints ingest keys, masked without errors:write)
 cronitor errors apps delete app_0123456789abcdef         # Asks first; --yes skips
 cronitor errors list --app app_0123456789abcdef --since 24h
 cronitor errors list --status open --level error --order-by -event_count
@@ -187,7 +187,7 @@ cronitor errors events err_0123456789abcdef --limit 20   # A group's events, new
 cronitor errors events err_0123456789abcdef <event_id>   # One event with its stack trace
 ```
 
-Error group keys match `err_<16 hex>` and Error App keys match `app_<16 hex>`. Read commands need an API key with the `errors:read` scope; `errors apps delete` needs `errors:write`. Keys without `errors:write` see masked DSNs. Deleting an app also deletes its error events, and alerts watching only that app. Without `--yes`, `errors apps delete` refuses to run when stdin is not a terminal. Commands print the API response with `--json`, and take `--start`/`--end` as unix seconds or ISO 8601 or `--since` as a duration such as `30m`, `24h` or `7d`.
+Error group keys match `err_<16 hex>` and Error App keys match `app_<16 hex>`. Read commands need an API key with the `errors:read` scope; `errors apps delete` needs `errors:write`. Keys without `errors:write` see masked ingest keys. Deleting an app also deletes its error events, and alerts watching only that app. Without `--yes`, `errors apps delete` refuses to run when stdin is not a terminal. Commands print the API response with `--json`, and take `--start`/`--end` as unix seconds or ISO 8601 or `--since` as a duration such as `30m`, `24h` or `7d`.
 
 #### Notifications
 

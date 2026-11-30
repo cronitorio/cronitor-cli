@@ -119,8 +119,8 @@ func TestErrorsApps_TableAndJSON(t *testing.T) {
 		"app_fedcba9876543210", "Worker Jobs",
 		"Showing page 1 of 1 • 2 error apps total",
 	)
-	if strings.Contains(output, "@cronitor.link") {
-		t.Errorf("table output should omit DSN ingest credentials:\n%s", output)
+	if strings.Contains(output, "0123456789abcdef0123456789abcdef") {
+		t.Errorf("table output should omit ingest keys:\n%s", output)
 	}
 
 	resetErrorsFlags()
@@ -128,7 +128,7 @@ func TestErrorsApps_TableAndJSON(t *testing.T) {
 	if err != nil || code != 0 {
 		t.Fatalf("exit %d err %v\n%s", code, err, output)
 	}
-	assertContainsAll(t, output, `"dsn": "https://0123456789abcdef0123456789abcdef@cronitor.link/1"`)
+	assertContainsAll(t, output, `"ingest_key": "0123456789abcdef0123456789abcdef"`)
 }
 
 func TestErrorsAppsDelete_Success(t *testing.T) {
@@ -636,7 +636,7 @@ func TestErrorsRenderingStripsTerminalControls(t *testing.T) {
 
 	mock := testutil.NewMockAPI()
 	defer mock.Close()
-	mock.On("GET", "/error-apps", 200, `{"page": 1, "page_count": 1, "page_size": 50, "total_count": 1, "data": [{"key": "`+testAppID+`", "name": "Billing`+h+`", "dsn": "https://k@cronitor.link/1", "created": "2026-10-20T00:00:00Z", "updated": "2026-10-20T00:00:00Z"}]}`)
+	mock.On("GET", "/error-apps", 200, `{"page": 1, "page_count": 1, "page_size": 50, "total_count": 1, "data": [{"key": "`+testAppID+`", "name": "Billing`+h+`", "ingest_key": "k", "ingest_url": "https://cronitor.link", "created": "2026-10-20T00:00:00Z", "updated": "2026-10-20T00:00:00Z"}]}`)
 	mock.On("GET", "/errors", 200, `{"page": 1, "page_count": 1, "page_size": 50, "total_count": 1, "data": [`+group+`]}`)
 	mock.On("GET", "/errors/"+testGroupID, 200, group)
 	mock.On("GET", "/errors/"+testGroupID+"/events", 200, `{"data": [`+event+`], "has_more": true, "next_cursor": "1761706800:`+testEventID+h+`"}`)

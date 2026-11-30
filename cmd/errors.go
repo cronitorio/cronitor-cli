@@ -18,7 +18,7 @@ var errorsCmd = &cobra.Command{
 	Aliases: []string{"error"},
 	Short:   "Read Error Apps, error groups, and error events",
 	Long: `Read Error Apps, error groups, and error events received from
-cronitor-python or any Sentry SDK configured with a Cronitor Error App DSN.
+the Cronitor SDKs or any Sentry SDK configured with an Error App ingest key.
 
 Error groups aggregate matching exceptions and capture_message events by
 fingerprint and are identified by an opaque key (err_<16 hex>). Error Apps
@@ -327,9 +327,9 @@ var errorsAppsCmd = &cobra.Command{
 	Short: "List Error Apps",
 	Long: `List Error Apps configured for your organization.
 
-DSNs contain an ingest key, so they are omitted from the table; pass --json
-(or --format json) to print them. API keys without the errors:write scope
-receive masked DSNs.
+Ingest keys are omitted from the table; pass --json (or --format json) to
+print them with ingest_url. API keys without the errors:write scope receive
+masked ingest keys.
 
 Examples:
   cronitor errors apps
