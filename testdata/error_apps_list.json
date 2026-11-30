@@ -1,0 +1,24 @@
+{
+  "page": 1,
+  "page_count": 1,
+  "page_size": 50,
+  "total_count": 2,
+  "data": [
+    {
+      "key": "app_0123456789abcdef",
+      "name": "Billing API",
+      "ingest_key": "0123456789abcdef0123456789abcdef",
+      "ingest_url": "https://cronitor.link",
+      "created": "2026-10-20T18:00:00Z",
+      "updated": "2026-10-28T12:30:00Z"
+    },
+    {
+      "key": "app_fedcba9876543210",
+      "name": "Worker Jobs",
+      "ingest_key": "fedcba9876543210fedcba9876543210",
+      "ingest_url": "https://cronitor.link",
+      "created": "2026-10-21T09:00:00Z",
+      "updated": "2026-10-21T09:00:00Z"
+    }
+  ]
+}

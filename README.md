@@ -173,6 +173,22 @@ cronitor issue delete <key>
 cronitor issue bulk --action delete --issues KEY1,KEY2   # Bulk actions
 ```
 
+#### Errors
+
+Error Apps, error groups, and events sent by the Cronitor SDKs or any Sentry SDK configured with an Error App ingest key.
+
+```bash
+cronitor errors apps                                     # List Error Apps (--json prints ingest keys, masked without errors:write)
+cronitor errors apps delete app_0123456789abcdef         # Asks first; --yes skips
+cronitor errors list --app app_0123456789abcdef --since 24h
+cronitor errors list --status open --level error --order-by -event_count
+cronitor errors get err_0123456789abcdef                 # Summary, 24h sparkline, latest stack trace
+cronitor errors events err_0123456789abcdef --limit 20   # A group's events, newest first
+cronitor errors events err_0123456789abcdef <event_id>   # One event with its stack trace
+```
+
+Error group keys match `err_<16 hex>` and Error App keys match `app_<16 hex>`. Read commands need an API key with the `errors:read` scope; `errors apps delete` needs `errors:write`. Keys without `errors:write` see masked ingest keys. Deleting an app also deletes its error events, and alerts watching only that app. Without `--yes`, `errors apps delete` refuses to run when stdin is not a terminal. Commands print the API response with `--json`, and take `--start`/`--end` as unix seconds or ISO 8601 or `--since` as a duration such as `30m`, `24h` or `7d`.
+
 #### Notifications
 
 ```bash
@@ -259,13 +275,14 @@ cronitor apikey delete <key>                                   # Asks first; --y
 
 Team and API key commands need a credential from `cronitor auth login --admin` and act with the logged-in user's current role. Any role can list the team; inviting, changing roles, and removing members need the admin role. A team member's id is their email address, the same value `team list` prints in the ID column. You can only grant API key scopes your own role has. `apikey create` prints the full key once. Without `--yes`, `team remove` and `apikey delete` refuse to run when stdin is not a terminal.
 
-**Aliases:** `cronitor env` → `environment`, `cronitor notifications` → `notification`, `cronitor integrations` → `integration`, `cronitor teams` → `team`, `cronitor apikeys` / `cronitor keys` → `apikey`
+**Aliases:** `cronitor env` → `environment`, `cronitor notifications` → `notification`, `cronitor integrations` → `integration`, `cronitor teams` → `team`, `cronitor apikeys` / `cronitor keys` → `apikey`, `cronitor error` → `errors`
 
 ### Common Flags
 
 | Flag | Description |
 |------|-------------|
 | `--format json\|table` | Output format (default: `table` for list, `json` for get). `monitor` also accepts `yaml` |
+| `--json` | Print the API response as JSON (`errors`) |
 | `-o, --output <file>` | Write output to a file |
 | `--page <n>` | Page number for paginated results |
 | `-d, --data <json>` | JSON data for create/update |
@@ -379,6 +396,8 @@ You can also pass `--ping-api-host eu.cronitor.link`, or save it with `cronitor 
 The Cronitor CLI includes a built-in [Model Context Protocol (MCP)](https://modelcontextprotocol.io) server for managing cron jobs with natural language through AI-powered tools like Claude Code, Cursor, Cline, and Windsurf.
 
 **Quick start:** Run `cronitor dash` on your server, then configure your MCP client to spawn `cronitor dash --mcp-instance default`.
+
+It also has `list_errors`, `get_error`, `list_error_events`, `get_error_event`, and `list_error_apps` tools (read-only, `errors:read`) and `delete_error_app` (destructive, `errors:write`), which call the Cronitor API with your `CRONITOR_API_KEY`.
 
 For setup instructions, available tools, and configuration options, see the [MCP Integration Guide](docs/MCP_INTEGRATION.md).
 

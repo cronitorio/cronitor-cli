@@ -1,0 +1,70 @@
+{
+  "data": [
+    {
+      "event_id": "cd3dc8b6cffb41e4163dcbd857ca87da",
+      "group_key": "err_a95936e78b4b51bf",
+      "app": {"key": "app_0123456789abcdef", "name": "Billing API"},
+      "environment": {"key": "production", "name": "Production"},
+      "timestamp": "2026-10-29T03:02:00.654321Z",
+      "received": "2026-10-29T03:02:01.000000Z",
+      "level": "error",
+      "platform": "python",
+      "logger": "",
+      "transaction": "",
+      "server_name": "worker-1",
+      "release": "2026.10.28",
+      "dist": null,
+      "tag": null,
+      "title": "JSONDecodeError: Expecting value: line 1 column 1 (char 0)",
+      "message": "",
+      "culprit": "jobs.nightly in fetch_rows",
+      "exception": {
+        "type": "JSONDecodeError",
+        "value": "Expecting value: line 1 column 1 (char 0)",
+        "module": "json.decoder"
+      },
+      "handled": false,
+      "mechanism": "cronitor.exec",
+      "fingerprint": "a95936e78b4b51bf4abdbb64d45624ca",
+      "fingerprint_parts": ["{{ default }}"],
+      "tags": {"exit_code": "1"},
+      "extra": {},
+      "user": null,
+      "sdk": {"name": "cronitor-cli", "version": "33.11"}
+    },
+    {
+      "event_id": "7ed21b04c0dcde1c638e5c8480ad0026",
+      "group_key": "err_a95936e78b4b51bf",
+      "app": {"key": "app_0123456789abcdef", "name": "Billing API"},
+      "environment": {"key": "staging", "name": "Staging"},
+      "timestamp": "2026-10-28T23:10:05.000001Z",
+      "received": "2026-10-28T23:10:05.500000Z",
+      "level": "warning",
+      "platform": "python",
+      "logger": "billing.sync",
+      "transaction": "",
+      "server_name": "worker-2",
+      "release": "2026.10.28",
+      "dist": null,
+      "tag": null,
+      "title": "JSONDecodeError: Expecting value: line 1 column 1 (char 0)",
+      "message": "",
+      "culprit": "jobs.nightly in fetch_rows",
+      "exception": {
+        "type": "JSONDecodeError",
+        "value": "Expecting value: line 1 column 1 (char 0)",
+        "module": "json.decoder"
+      },
+      "handled": null,
+      "mechanism": null,
+      "fingerprint": "a95936e78b4b51bf4abdbb64d45624ca",
+      "fingerprint_parts": [],
+      "tags": {},
+      "extra": {},
+      "user": {"id": "42", "email": "ops@example.com"},
+      "sdk": {"name": "sentry.python", "version": "2.18.0"}
+    }
+  ],
+  "next_cursor": "1761693005000001:7ed21b04c0dcde1c638e5c8480ad0026",
+  "has_more": true
+}
