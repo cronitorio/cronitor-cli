@@ -849,7 +849,7 @@ func renderQueryTable(body []byte, queryType string, aggregates []string, groupB
 	case "error_groups":
 		renderErrorGroupsTable(result, aggregates)
 	case "explain":
-		renderExplainTable(body)
+		renderExplainTable(strings.TrimSpace(siteQuerySite), body)
 	default:
 		siteOutputToTarget(FormatJSON(body))
 	}

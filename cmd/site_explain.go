@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/cronitorio/cronitor-cli/lib"
+	"github.com/kballard/go-shellquote"
 	"github.com/spf13/cobra"
 )
 
@@ -99,7 +100,7 @@ Examples:
 		}
 
 		if siteFormat == "table" {
-			renderExplainTable(resp.Body)
+			renderExplainTable(site, resp.Body)
 		} else {
 			siteOutputToTarget(FormatJSON(resp.Body))
 		}
@@ -238,6 +239,12 @@ func buildSiteExplainPayload(in siteExplainInput) (map[string]interface{}, error
 	return payload, nil
 }
 
+type siteExplainExcludeRule struct {
+	Dimension string `json:"dimension"`
+	Operator  string `json:"operator"`
+	Value     string `json:"value"`
+}
+
 type siteExplainResponse struct {
 	Data struct {
 		Metric string `json:"metric"`
@@ -267,14 +274,15 @@ type siteExplainResponse struct {
 			} `json:"contributors"`
 		} `json:"dimensions"`
 		SuggestedFilters []struct {
-			Dimension string `json:"dimension"`
-			Operator  string `json:"operator"`
-			Value     string `json:"value"`
+			Dimension   string          `json:"dimension"`
+			Operator    string          `json:"operator"`
+			Value       string          `json:"value"`
+			ExcludeRule json.RawMessage `json:"exclude_rule"`
 		} `json:"suggested_filters"`
 	} `json:"data"`
 }
 
-func renderExplainTable(body []byte) {
+func renderExplainTable(site string, body []byte) {
 	var resp siteExplainResponse
 	if err := json.Unmarshal(body, &resp); err != nil {
 		siteOutputToTarget(FormatJSON(body))
@@ -344,10 +352,39 @@ func renderExplainTable(body []byte) {
 		sb.WriteString("\n")
 		for _, f := range d.SuggestedFilters {
 			sb.WriteString(fmt.Sprintf("  %s %s:%s:%s\n", mutedStyle.Render(iconDot), f.Dimension, f.Operator, f.Value))
+			rawRule := strings.TrimSpace(string(f.ExcludeRule))
+			if rawRule == "" {
+				continue
+			}
+			if rawRule == "null" {
+				sb.WriteString(fmt.Sprintf("    %s\n", mutedStyle.Render("(cannot be saved as an exclude rule)")))
+				continue
+			}
+			var rule siteExplainExcludeRule
+			if err := json.Unmarshal(f.ExcludeRule, &rule); err == nil {
+				if cmd := formatSiteExplainExcludeCommand(site, rule); cmd != "" {
+					sb.WriteString(fmt.Sprintf("    %s\n", cmd))
+				}
+			}
 		}
 	}
 
 	siteOutputToTarget(strings.TrimRight(sb.String(), "\n"))
+}
+
+func formatSiteExplainExcludeCommand(site string, rule siteExplainExcludeRule) string {
+	if site == "" || rule.Dimension == "" || rule.Value == "" {
+		return ""
+	}
+	args := []string{
+		"cronitor", "site", "exclude", "add", site,
+		"--dimension", rule.Dimension,
+	}
+	if rule.Operator != "" {
+		args = append(args, "--operator", rule.Operator)
+	}
+	args = append(args, "--value", rule.Value)
+	return shellquote.Join(args...)
 }
 
 func formatSignedSiteValue(v float64) string {
