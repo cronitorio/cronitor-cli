@@ -39,12 +39,17 @@ Time ranges: 1h, 24h, today, 3d, 7d, 14d, 30d, 180d, 4w, mtd, 3m, 6m, 12m, 24m, 
   custom requires --start and --end (ISO 8601).
   --baseline-start and --baseline-end override the baseline window and must be passed together.
 
+Pagination and output:
+  --page-size sets the maximum number of contributors per dimension (API default 5).
+  --page is not supported for explain and returns an error if specified.
+  Output defaults to JSON (same as site query); pass --format table for a summary table.
+
 Examples:
   cronitor site explain my-site
   cronitor site explain my-site --metric pageview_count --time 7d
   cronitor site explain --site my-site --group-by browser --page-size 10
   cronitor site explain my-site --time custom --start 2025-12-03T00:00:00Z --end 2025-12-03T23:59:59Z --baseline-start 2025-11-26T00:00:00Z --baseline-end 2025-11-26T23:59:59Z
-  cronitor site explain my-site --filter "country_code:eq:US" --format json`,
+  cronitor site explain my-site --filter "country_code:eq:US" --format table`,
 	Args: cobra.MaximumNArgs(1),
 	Run: func(cmd *cobra.Command, args []string) {
 		site, err := resolveSiteExplainTarget(args, siteExplainSite)
@@ -53,6 +58,7 @@ Examples:
 			os.Exit(1)
 		}
 
+		pageFlag := cmd.Flag("page")
 		payload, err := buildSiteExplainPayload(siteExplainInput{
 			Site:          site,
 			Metric:        siteExplainMetric,
@@ -66,6 +72,7 @@ Examples:
 			Timezone:      siteExplainTimezone,
 			Environment:   siteExplainEnvironment,
 			Filters:       siteExplainFilters,
+			PageSet:       pageFlag != nil && pageFlag.Changed,
 			PageSize:      sitePageSize,
 		})
 		if err != nil {
@@ -91,12 +98,11 @@ Examples:
 			os.Exit(1)
 		}
 
-		if siteFormat == "json" {
+		if siteFormat == "table" {
+			renderExplainTable(resp.Body)
+		} else {
 			siteOutputToTarget(FormatJSON(resp.Body))
-			return
 		}
-
-		renderExplainTable(resp.Body)
 	},
 }
 
@@ -128,6 +134,7 @@ type siteExplainInput struct {
 	Timezone      string
 	Environment   string
 	Filters       string
+	PageSet       bool
 	PageSize      int
 }
 
@@ -153,6 +160,9 @@ func buildSiteExplainPayload(in siteExplainInput) (map[string]interface{}, error
 	site := strings.TrimSpace(in.Site)
 	if site == "" {
 		return nil, fmt.Errorf("site key is required (pass as argument or --site)")
+	}
+	if in.PageSet {
+		return nil, fmt.Errorf("--page is not supported for site explain; use --page-size to limit contributors per dimension")
 	}
 
 	metrics := splitAndTrimSite(in.Metric)
