@@ -64,11 +64,14 @@ var (
 	issueWithMonitorDetails    bool
 	issueWithAlertDetails      bool
 	issueWithComponentDetails  bool
+	// Resolve flags
+	issueResolveNoReset bool
 	// Bulk flags
 	issueBulkAction   string
 	issueBulkIssues   string
 	issueBulkState    string
 	issueBulkAssignTo string
+	issueBulkNoReset  bool
 )
 
 func init() {
@@ -370,12 +373,19 @@ Examples:
 var issueResolveCmd = &cobra.Command{
 	Use:   "resolve <key>",
 	Short: "Resolve an issue",
-	Args:  cobra.ExactArgs(1),
+	Long: `Resolve an issue and reset its failing monitors to healthy.
+
+Pass --no-reset to resolve the issue without resetting its monitors.
+
+Examples:
+  cronitor issue resolve <key>
+  cronitor issue resolve <key> --no-reset`,
+	Args: cobra.ExactArgs(1),
 	Run: func(cmd *cobra.Command, args []string) {
 		key := args[0]
 		client := lib.NewAPIClient(dev, log)
 
-		// Fetch current issue to get required fields
+		// Check existence first because /issues/bulk silently ignores unknown keys.
 		getResp, err := client.GET(fmt.Sprintf("/issues/%s", key), nil)
 		if err != nil {
 			Error(fmt.Sprintf("Failed to resolve issue: %s", err))
@@ -390,22 +400,38 @@ var issueResolveCmd = &cobra.Command{
 			os.Exit(1)
 		}
 
-		var current map[string]interface{}
-		json.Unmarshal(getResp.Body, &current)
-		current["state"] = "resolved"
-		body, _ := json.Marshal(current)
+		body := map[string]interface{}{
+			"action": "change_state",
+			"state":  "resolved",
+			"issues": []string{key},
+		}
+		if issueResolveNoReset {
+			body["reset_monitors"] = false
+		}
 
-		resp, err := client.PUT(fmt.Sprintf("/issues/%s", key), body, nil)
+		jsonBody, err := json.Marshal(body)
+		if err != nil {
+			Error(fmt.Sprintf("Failed to encode request: %s", err))
+			os.Exit(1)
+		}
+
+		resp, err := client.POST("/issues/bulk", jsonBody, nil)
 		if err != nil {
 			Error(fmt.Sprintf("Failed to resolve issue: %s", err))
 			os.Exit(1)
 		}
 
-		if resp.IsSuccess() {
-			Success(fmt.Sprintf("Issue '%s' resolved", key))
-		} else {
+		if !resp.IsSuccess() {
 			Error(fmt.Sprintf("API Error (%d): %s", resp.StatusCode, resp.ParseError()))
 			os.Exit(1)
+		}
+
+		Success(fmt.Sprintf("Issue '%s' resolved", key))
+		if monitors := resetMonitorsForIssue(resp.Body, key); len(monitors) > 0 {
+			Info(fmt.Sprintf("Reset monitors: %s", strings.Join(monitors, ", ")))
+		}
+		if issueFormat == "json" && len(strings.TrimSpace(string(resp.Body))) > 0 {
+			issueOutputToTarget(FormatJSON(resp.Body))
 		}
 	},
 }
@@ -447,9 +473,12 @@ var issueBulkCmd = &cobra.Command{
 
 Actions: delete, change_state, assign_to
 
+Resolving issues with --action change_state --state resolved resets their failing monitors to healthy by default. Pass --no-reset to leave monitors as they are.
+
 Examples:
   cronitor issue bulk --action delete --issues KEY1,KEY2,KEY3
   cronitor issue bulk --action change_state --issues KEY1,KEY2 --state resolved
+  cronitor issue bulk --action change_state --issues KEY1,KEY2 --state resolved --no-reset
   cronitor issue bulk --action assign_to --issues KEY1,KEY2 --assign-to user@example.com`,
 	Run: func(cmd *cobra.Command, args []string) {
 		if issueBulkAction == "" {
@@ -489,6 +518,14 @@ Examples:
 		default:
 			Error(fmt.Sprintf("Unknown action '%s'. Use: delete, change_state, assign_to", issueBulkAction))
 			os.Exit(1)
+		}
+
+		if issueBulkNoReset {
+			if issueBulkAction != "change_state" || issueBulkState != "resolved" {
+				Error("--no-reset can only be used with --action change_state --state resolved")
+				os.Exit(1)
+			}
+			body["reset_monitors"] = false
 		}
 
 		jsonBody, err := json.Marshal(body)
@@ -554,11 +591,28 @@ func init() {
 	// Update flags
 	issueUpdateCmd.Flags().StringVarP(&issueData, "data", "d", "", "JSON payload")
 
+	// Resolve flags
+	issueResolveCmd.Flags().BoolVar(&issueResolveNoReset, "no-reset", false, "Do not reset failing monitors to healthy")
+
 	// Bulk flags
 	issueBulkCmd.Flags().StringVar(&issueBulkAction, "action", "", "Bulk action: delete, change_state, assign_to")
 	issueBulkCmd.Flags().StringVar(&issueBulkIssues, "issues", "", "Comma-separated issue keys")
 	issueBulkCmd.Flags().StringVar(&issueBulkState, "state", "", "New state (for change_state action)")
 	issueBulkCmd.Flags().StringVar(&issueBulkAssignTo, "assign-to", "", "Assignee (for assign_to action)")
+	issueBulkCmd.Flags().BoolVar(&issueBulkNoReset, "no-reset", false, "Do not reset failing monitors to healthy (only with --action change_state --state resolved)")
+}
+
+func resetMonitorsForIssue(body []byte, key string) []string {
+	if len(body) == 0 {
+		return nil
+	}
+	var result struct {
+		ResetMonitors map[string][]string `json:"reset_monitors"`
+	}
+	if err := json.Unmarshal(body, &result); err != nil {
+		return nil
+	}
+	return result.ResetMonitors[key]
 }
 
 func issueOutputToTarget(content string) {
