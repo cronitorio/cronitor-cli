@@ -426,12 +426,15 @@ Examples:
 			os.Exit(1)
 		}
 
-		Success(fmt.Sprintf("Issue '%s' resolved", key))
+		successForFormat(issueFormat, fmt.Sprintf("Issue '%s' resolved", key))
+		if issueFormat == "json" {
+			if len(strings.TrimSpace(string(resp.Body))) > 0 {
+				issueOutputToTarget(FormatJSON(resp.Body))
+			}
+			return
+		}
 		if monitors := resetMonitorsForIssue(resp.Body, key); len(monitors) > 0 {
 			Info(fmt.Sprintf("Reset monitors: %s", strings.Join(monitors, ", ")))
-		}
-		if issueFormat == "json" && len(strings.TrimSpace(string(resp.Body))) > 0 {
-			issueOutputToTarget(FormatJSON(resp.Body))
 		}
 	},
 }
