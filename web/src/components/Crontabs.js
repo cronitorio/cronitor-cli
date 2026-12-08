@@ -5,7 +5,7 @@ import { Toast } from './Toast';
 import { JobCard } from './jobs/JobCard';
 import { CommentCard } from './crontabs/CommentCard';
 import { EnvVarCard } from './crontabs/EnvVarCard';
-import { useLocation, useSearchParams } from 'react-router-dom';
+import { useLocation, useSearchParams } from 'react-router';
 import { csrfFetcher, csrfFetch } from '../utils/api';
 
 export default function Crontabs() {

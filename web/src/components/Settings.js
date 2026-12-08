@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react';
 import useSWR from 'swr';
 import { ExclamationTriangleIcon, EyeIcon, EyeSlashIcon, QuestionMarkCircleIcon } from '@heroicons/react/24/outline';
-import { useLocation } from 'react-router-dom';
+import { useLocation } from 'react-router';
 import { csrfFetcher, csrfFetch } from '../utils/api';
 
 // Custom tooltip component

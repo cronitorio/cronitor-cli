@@ -3,7 +3,7 @@ import useSWR from 'swr';
 import { JobCard } from './jobs/JobCard';
 import { Toast } from './Toast';
 import { NewCrontabOverlay } from './jobs/NewCrontabOverlay';
-import { useSearchParams, useLocation, Link } from 'react-router-dom';
+import { useSearchParams, useLocation, Link } from 'react-router';
 import { FilterBar, FILTER_OPTIONS } from './jobs/FilterBar';
 import { csrfFetcher, csrfFetch } from '../utils/api';
 
