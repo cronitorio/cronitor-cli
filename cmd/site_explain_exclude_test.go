@@ -127,6 +127,113 @@ func TestSiteExplainRequestConstruction(t *testing.T) {
 	})
 }
 
+func TestSiteExplainExcludeRuleOutput(t *testing.T) {
+	runWithBody := func(t *testing.T, respBody string, args ...string) string {
+		t.Helper()
+		resetSiteExplainExcludeState()
+		t.Cleanup(func() {
+			resetSiteExplainExcludeState()
+			RootCmd.SetArgs([]string{"--help"})
+		})
+
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(respBody))
+		}))
+		t.Cleanup(server.Close)
+		t.Cleanup(setupIntegrationTest(server.URL))
+
+		out, err := executeCmd(args...)
+		if err != nil {
+			t.Fatalf("execute %q: %v\n%s", strings.Join(args, " "), err, out)
+		}
+		return out
+	}
+
+	mixedBody := `{
+		"data": {
+			"metric": "session_count",
+			"spike": {"value": 520},
+			"baseline": {"value": 100, "scale": 1.0},
+			"change": 420,
+			"change_rate": 4.2,
+			"dimensions": [],
+			"suggested_filters": [
+				{
+					"dimension": "browser",
+					"operator": "ne",
+					"value": "meta-webindexer",
+					"exclude_rule": {"dimension": "browser", "operator": "eq", "value": "meta-webindexer"}
+				},
+				{
+					"dimension": "network_group",
+					"operator": "ne",
+					"value": "Amazon AWS",
+					"exclude_rule": {"dimension": "network_group", "operator": "eq", "value": "Amazon AWS"}
+				},
+				{
+					"dimension": "referrer_hostname",
+					"operator": "ne",
+					"value": "spam.example",
+					"exclude_rule": null
+				}
+			]
+		}
+	}`
+
+	t.Run("table output prints exclude add command for non-null exclude_rule", func(t *testing.T) {
+		out := runWithBody(t, mixedBody, "site", "explain", "my-site", "--format", "table")
+
+		for _, want := range []string{
+			"browser:ne:meta-webindexer",
+			"cronitor site exclude add my-site --dimension browser --operator eq --value meta-webindexer",
+			"network_group:ne:Amazon AWS",
+			"cronitor site exclude add my-site --dimension network_group --operator eq --value 'Amazon AWS'",
+			"referrer_hostname:ne:spam.example",
+			"cannot be saved as an exclude rule",
+		} {
+			if !strings.Contains(out, want) {
+				t.Errorf("table output missing %q:\n%s", want, out)
+			}
+		}
+		if strings.Contains(out, "--operator ne") {
+			t.Errorf("table output must use exclude_rule operator, not query-filter ne:\n%s", out)
+		}
+	})
+
+	t.Run("table output does not print command when exclude_rule is null or absent", func(t *testing.T) {
+		body := `{
+			"data": {
+				"metric": "session_count",
+				"spike": {"value": 52},
+				"baseline": {"value": 10, "scale": 1.0},
+				"change": 42,
+				"change_rate": 4.2,
+				"dimensions": [],
+				"suggested_filters": [
+					{"dimension": "referrer_hostname", "operator": "ne", "value": "spam.example", "exclude_rule": null},
+					{"dimension": "utm_source", "operator": "ne", "value": "newsletter"}
+				]
+			}
+		}`
+		out := runWithBody(t, body, "site", "explain", "my-site", "--format", "table")
+
+		if strings.Contains(out, "cronitor site exclude add") {
+			t.Errorf("table output must not print exclude add command when exclude_rule is null or absent:\n%s", out)
+		}
+		for _, want := range []string{"referrer_hostname:ne:spam.example", "utm_source:ne:newsletter"} {
+			if !strings.Contains(out, want) {
+				t.Errorf("table output missing %q:\n%s", want, out)
+			}
+		}
+	})
+
+	t.Run("JSON output preserves raw API body including exclude_rule", func(t *testing.T) {
+		out := runWithBody(t, mixedBody, "site", "explain", "my-site")
+		assertJSONEqual(t, out, mixedBody)
+	})
+}
+
 func TestSiteExcludeAddDryRun(t *testing.T) {
 	resetSiteExplainExcludeState()
 	t.Cleanup(func() {
