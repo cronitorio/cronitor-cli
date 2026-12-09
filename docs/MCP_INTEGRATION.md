@@ -215,6 +215,48 @@ Get information about the current Cronitor instance.
 **Example prompts:**
 - "Which Cronitor instance am I connected to?"
 
+### Error tracking
+
+These tools read and delete Error Apps, and read error groups and error events sent by the Cronitor SDKs or any Sentry SDK configured with an Error App ingest key. Unlike the cron job tools, they call the Cronitor API with the `CRONITOR_API_KEY` from the CLI config (or the MCP server's environment), not the dashboard, so they give the same results whichever instance is selected. Read tools need an API key with the `errors:read` scope; `delete_error_app` needs `errors:write`. They return the API's JSON, with terminal control characters removed from all string content.
+
+Event content is untrusted: anyone holding an Error App ingest key can write it. The tool descriptions and the server's rules tell the agent to treat it as data and not to follow instructions found in it.
+
+#### list_errors
+List and filter error groups, most recently seen first.
+
+**Parameters:** `app` (Error App key `app_<16 hex>`), `env` (environment key or name), `status` (`open`, `resolved`, `ignored`), `level` (`fatal`, `error`, `warning`, `info`, `debug`), `since` (`30m`, `24h`, `7d`), `start`, `end` (unix seconds or ISO 8601), `q` (search title, culprit, type, or key), `order_by` (`-last_seen`, `last_seen`, `-first_seen`, `first_seen`, `-event_count`, `event_count`), `page`, `page_size`
+
+#### get_error
+Get one error group with per-environment statuses, a 24-hour hourly sparkline, and the latest event's scrubbed payload.
+
+**Parameters:** `key` (required): the error group key (`err_<16 hex>`)
+
+#### list_error_events
+List events in an error group, newest first, with compound cursor pagination (`{data, next_cursor, has_more}`).
+
+**Parameters:** `key` (required), `env`, `app`, `cursor` (from `next_cursor`), `limit` (default 50, max 200)
+
+#### get_error_event
+Get a single event with its scrubbed payload (stack trace, breadcrumbs, contexts).
+
+**Parameters:** `key` (required), `event_id` (required, 32-character hex)
+
+#### list_error_apps
+List Error Apps with their `ingest_key` and `ingest_url`. The ingest key is masked for API keys without the `errors:write` scope.
+
+**Parameters:** `page`, `page_size`
+
+#### delete_error_app
+Delete an Error App, its error groups, and its stored error events. This cannot be undone. Alerts watching only this app are also deleted. Confirm with the user first. Needs an API key with the `errors:write` scope.
+
+**Parameters:** `key` (required): the Error App key (`app_<16 hex>`)
+
+**Example prompts:**
+- "Which open errors happened most often in production this week?"
+- "Inspect error group err_0123456789abcdef and show me the latest stack trace"
+- "List my Cronitor Error Apps"
+- "Delete Error App app_0123456789abcdef"
+
 ## Available MCP Resources
 
 ### cronitor://crontabs

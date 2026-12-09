@@ -791,6 +791,11 @@ func TestRedactLog_RequestFieldsBlanketAndResponseByKeyName(t *testing.T) {
 	if got := redactIntegrationLogMessage(response); strings.Contains(got, "echoed-secret") {
 		t.Errorf("secret-named keys in a response must still be redacted, got %s", got)
 	}
+
+	ingestResp := `Response Body: {"data":[{"key":"app_0123456789abcdef","ingest_key":"secretkey"}]}`
+	if got := redactIntegrationLogMessage(ingestResp); strings.Contains(got, "secretkey") {
+		t.Errorf("ingest_key in a response must be redacted, got %s", got)
+	}
 }
 
 func mustRead(r *http.Request) []byte {
