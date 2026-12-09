@@ -168,9 +168,11 @@ cronitor issue list --search "database"                  # Search issues
 cronitor issue get <key>
 cronitor issue create -d '{"name":"DB issues","severity":"outage"}'
 cronitor issue update <key> -d '{"name":"DB issues","state":"investigating"}'
-cronitor issue resolve <key>                             # Shorthand for resolving
+cronitor issue resolve <key>                             # Resolve and reset failing monitors
+cronitor issue resolve <key> --no-reset                  # Resolve without resetting monitors
 cronitor issue delete <key>
 cronitor issue bulk --action delete --issues KEY1,KEY2   # Bulk actions
+cronitor issue bulk --action change_state --issues KEY1,KEY2 --state resolved --no-reset
 ```
 
 #### Notifications
