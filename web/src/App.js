@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { BrowserRouter as Router, Routes, Route, Link, useLocation } from 'react-router-dom';
+import { BrowserRouter as Router, Routes, Route, Link, useLocation } from 'react-router';
 import { ClockIcon, Cog6ToothIcon, SunIcon, MoonIcon, FolderOpenIcon, DocumentTextIcon } from '@heroicons/react/24/outline';
 import Cookies from 'js-cookie';
 import cronitorLogo from './assets/cronitor.png';

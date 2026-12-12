@@ -66,6 +66,10 @@ Examples:
   cronitor site query --site my-site --type aggregation --metric session_count
   cronitor site query --site my-site --type breakdown --metric web_vital_lcp_p50 --group-by country_code
   cronitor site query --site my-site --type timeseries --metric session_count --bucket hour
+  cronitor site explain my-site --metric session_count --time 24h
+  cronitor site exclude list my-site
+  cronitor site exclude add my-site --dimension browser --value meta-webindexer --dry-run
+  cronitor site exclude remove my-site rule_abc123
 
 For full API documentation:
   Humans: https://cronitor.io/docs/sites-api
@@ -578,6 +582,8 @@ func init() {
 	siteCmd.AddCommand(siteUpdateCmd)
 	siteCmd.AddCommand(siteDeleteCmd)
 	siteCmd.AddCommand(siteQueryCmd)
+	siteCmd.AddCommand(siteExplainCmd)
+	siteCmd.AddCommand(siteExcludeCmd)
 	siteCmd.AddCommand(siteErrorsCmd)
 
 	// List flags
@@ -842,6 +848,8 @@ func renderQueryTable(body []byte, queryType string, aggregates []string, groupB
 		renderTimeseriesTable(result)
 	case "error_groups":
 		renderErrorGroupsTable(result, aggregates)
+	case "explain":
+		renderExplainTable(strings.TrimSpace(siteQuerySite), body)
 	default:
 		siteOutputToTarget(FormatJSON(body))
 	}

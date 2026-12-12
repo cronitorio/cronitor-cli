@@ -168,9 +168,11 @@ cronitor issue list --search "database"                  # Search issues
 cronitor issue get <key>
 cronitor issue create -d '{"name":"DB issues","severity":"outage"}'
 cronitor issue update <key> -d '{"name":"DB issues","state":"investigating"}'
-cronitor issue resolve <key>                             # Shorthand for resolving
+cronitor issue resolve <key>                             # Resolve and reset failing monitors
+cronitor issue resolve <key> --no-reset                  # Resolve without resetting monitors
 cronitor issue delete <key>
 cronitor issue bulk --action delete --issues KEY1,KEY2   # Bulk actions
+cronitor issue bulk --action change_state --issues KEY1,KEY2 --state resolved --no-reset
 ```
 
 #### Notifications
@@ -222,6 +224,20 @@ cronitor group pause <key> 24                            # Pause all monitors fo
 cronitor group resume <key>                              # Resume all monitors
 ```
 
+#### Sites
+
+```bash
+cronitor site list
+cronitor site get my-site --with-snippet
+cronitor site query --site my-site --type aggregation --metric session_count
+cronitor site explain my-site --metric session_count --time 24h
+cronitor site explain my-site --metric session_count --time 24h --format table
+cronitor site exclude list my-site
+cronitor site exclude add my-site --dimension browser --value meta-webindexer --dry-run
+cronitor site exclude add my-site --dimension path --operator startsWith --value /admin --reason "Internal"
+cronitor site exclude remove my-site rule_abc123
+```
+
 #### Environments
 
 ```bash
@@ -265,7 +281,7 @@ Team and API key commands need a credential from `cronitor auth login --admin` a
 
 | Flag | Description |
 |------|-------------|
-| `--format json\|table` | Output format (default: `table` for list, `json` for get). `monitor` also accepts `yaml` |
+| `--format json\|table` | Output format (default: `table` for list, `json` for get, `site query`, and `site explain`). `monitor` also accepts `yaml` |
 | `-o, --output <file>` | Write output to a file |
 | `--page <n>` | Page number for paginated results |
 | `-d, --data <json>` | JSON data for create/update |

@@ -5,7 +5,7 @@ import (
 )
 
 func TestSiteCommandStructure(t *testing.T) {
-	subcommands := []string{"list", "get", "create", "update", "delete", "query", "error"}
+	subcommands := []string{"list", "get", "create", "update", "delete", "query", "explain", "exclude", "error"}
 
 	for _, name := range subcommands {
 		found := false
@@ -112,6 +112,50 @@ func TestSiteErrorListCommandFlags(t *testing.T) {
 	for _, flag := range flags {
 		if siteErrorListCmd.Flags().Lookup(flag) == nil {
 			t.Errorf("Expected flag '--%s' not found in site error list command", flag)
+		}
+	}
+}
+
+func TestSiteExplainCommandFlags(t *testing.T) {
+	flags := []string{
+		"site", "metric", "time", "start", "end",
+		"baseline-start", "baseline-end", "group-by",
+		"bucket", "timezone", "environment", "filter",
+	}
+
+	for _, flag := range flags {
+		if siteExplainCmd.Flags().Lookup(flag) == nil {
+			t.Errorf("Expected flag '--%s' not found in site explain command", flag)
+		}
+	}
+}
+
+func TestSiteExcludeCommandStructure(t *testing.T) {
+	subcommands := []string{"list", "add", "remove"}
+
+	for _, name := range subcommands {
+		found := false
+		for _, cmd := range siteExcludeCmd.Commands() {
+			if cmd.Name() == name {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Errorf("Expected subcommand '%s' not found in site exclude command", name)
+		}
+	}
+}
+
+func TestSiteExcludeAddCommandFlags(t *testing.T) {
+	flags := []string{
+		"dimension", "value", "operator", "reason",
+		"no-history", "disabled", "dry-run",
+	}
+
+	for _, flag := range flags {
+		if siteExcludeAddCmd.Flags().Lookup(flag) == nil {
+			t.Errorf("Expected flag '--%s' not found in site exclude add command", flag)
 		}
 	}
 }
