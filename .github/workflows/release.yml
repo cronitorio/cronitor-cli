@@ -91,17 +91,88 @@ jobs:
           sha256sum "$archive" | cut -d ' ' -f 1 > "$archive.sha256"
           md5sum "$archive" | cut -d ' ' -f 1 > "$archive.md5"
 
+      # The Windows zip goes to the sign-windows job, which stages it as
+      # release-windows_amd64 for the publish job.
       - name: Stage release assets
         uses: actions/upload-artifact@v4
         with:
-          name: release-${{ matrix.goos }}_${{ matrix.goarch }}
+          name: ${{ matrix.goos == 'windows' && 'unsigned' || 'release' }}-${{ matrix.goos }}_${{ matrix.goarch }}
           path: ${{ matrix.goos }}_${{ matrix.goarch }}.*
+          if-no-files-found: error
+
+  # Authenticode-signs cronitor.exe. Unsigned builds get flagged by Microsoft
+  # Defender (Trojan:Win32/Bearfoos) on each new release.
+  #
+  # This job is separate so that the signing identity is not available to
+  # the npm build or to third-party build actions.
+  #
+  # Signing runs when the variable WINDOWS_SIGNING is "enabled". It then
+  # fails the release on any signing error. With any other value the zip is
+  # published unsigned, with a warning. Configuration (repository or
+  # "release-signing" environment variables):
+  #   AZURE_CLIENT_ID, AZURE_TENANT_ID, AZURE_SUBSCRIPTION_ID
+  #       App registration with a federated credential for
+  #       repo:cronitorio/cronitor-cli:environment:release-signing and the
+  #       certificate profile signer role on the signing account.
+  #   TRUSTED_SIGNING_ENDPOINT   for example eus.codesigning.azure.net
+  #   TRUSTED_SIGNING_ACCOUNT    signing account name
+  #   TRUSTED_SIGNING_PROFILE    certificate profile name
+  sign-windows:
+    name: Sign Windows binary
+    runs-on: ubuntu-latest
+    needs: [build-binaries]
+    environment: release-signing
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: unsigned-windows_amd64
+          path: staged
+
+      - name: Verify staged checksum
+        working-directory: staged
+        run: printf '%s  %s\n' "$(cat windows_amd64.zip.sha256)" windows_amd64.zip | sha256sum --check --strict
+
+      - name: Warn that the Windows binary is unsigned
+        if: vars.WINDOWS_SIGNING != 'enabled'
+        run: echo "::warning title=Unsigned Windows binary::WINDOWS_SIGNING is not 'enabled'. cronitor.exe is published without a signature."
+
+      - name: Azure login
+        if: vars.WINDOWS_SIGNING == 'enabled'
+        uses: azure/login@v3
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Sign cronitor.exe
+        if: vars.WINDOWS_SIGNING == 'enabled'
+        env:
+          SIGN_STORETYPE: TRUSTEDSIGNING
+          SIGN_KEYSTORE: ${{ vars.TRUSTED_SIGNING_ENDPOINT }}
+          SIGN_ALIAS: ${{ vars.TRUSTED_SIGNING_ACCOUNT }}/${{ vars.TRUSTED_SIGNING_PROFILE }}
+          SIGN_TSAURL: http://timestamp.acs.microsoft.com
+        run: |
+          SIGN_STOREPASS="$(az account get-access-token --resource https://codesigning.azure.net --query accessToken --output tsv)"
+          echo "::add-mask::$SIGN_STOREPASS"
+          export SIGN_STOREPASS
+          .github/scripts/sign-windows-zip.sh staged/windows_amd64.zip
+
+      - name: Stage release assets
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-windows_amd64
+          path: staged/windows_amd64.*
           if-no-files-found: error
 
   publish:
     name: Publish complete release
     runs-on: ubuntu-latest
-    needs: [build-binaries]
+    needs: [build-binaries, sign-windows]
     permissions:
       contents: write
     steps:

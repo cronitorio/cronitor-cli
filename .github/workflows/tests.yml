@@ -122,6 +122,10 @@ jobs:
       - name: Run Go tests
         run: go test ./...
 
+      # Offline apart from one pinned Jsign download. No live API, no sudo.
+      - name: Test release scripts
+        run: bats .github/scripts
+
       # ubuntu-26.04 runners all report the same hostname, and discover derives
       # monitor keys from it. Give each run its own so concurrent runs never
       # share keys or delete each other's monitors.
