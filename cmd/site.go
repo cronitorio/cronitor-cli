@@ -366,7 +366,7 @@ Funnel steps:
     pageview:/app/*               Pageview where path starts with /app/ (startsWith)
     pageview:*/settings*          Pageview where path contains /settings (contains)
     event:signup_completed        Custom event by name (colons allowed), no filters
-  Append " as <label>" to label a step, e.g. 'pageview:/app/ as Opened app'.
+  Append " as <label>" to label a step, e.g. 'pageview:/app/ as Opened app'. The first " as " starts the label, so event names containing " as " cannot be used here.
   --window sets the conversion window as a duration (30m, 1h, 24h, 90s) or whole seconds
   between 60 and 86400 (omitted by default; server defaults to 24h).
   Funnel queries default to table output (other kinds default to JSON); pass --json or --format json for raw JSON.
