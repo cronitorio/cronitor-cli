@@ -19,14 +19,16 @@ import (
 // the exact JSON object POST /api/sites/query must send (key order is not
 // significant; encoding/json sorts keys).
 var wantSiteQueryBodies = map[string]string{
-	"cronitor site query --site my-site --type aggregation --metric session_count":                                                        `{"aggregate":["session_count"],"kind":"aggregation","site":"my-site","time":"24h"}`,
-	"cronitor site query --site my-site --type breakdown --metric web_vital_lcp_p50 --group-by country_code":                              `{"aggregate":["web_vital_lcp_p50"],"group_by":"country_code","kind":"breakdown","site":"my-site","time":"24h"}`,
-	"cronitor site query --site my-site --type timeseries --metric session_count --bucket hour":                                           `{"aggregate":["session_count"],"kind":"timeseries","site":"my-site","time":"24h","time_bucket":"hour"}`,
-	"cronitor site query --site my-site --type aggregation --metric session_count,web_vital_lcp_p50":                                      `{"aggregate":["session_count","web_vital_lcp_p50"],"kind":"aggregation","site":"my-site","time":"24h"}`,
-	"cronitor site query --site my-site --type breakdown --metric session_count --group-by country_code":                                  `{"aggregate":["session_count"],"group_by":"country_code","kind":"breakdown","site":"my-site","time":"24h"}`,
-	"cronitor site query --site my-site --type timeseries --metric pageview_count --bucket hour --time 7d":                                `{"aggregate":["pageview_count"],"kind":"timeseries","site":"my-site","time":"7d","time_bucket":"hour"}`,
-	`cronitor site query --site my-site --type breakdown --metric web_vital_lcp_p50 --group-by browser --filter "device_type:eq:desktop"`: `{"aggregate":["web_vital_lcp_p50"],"filters":[{"dimension":"device_type","operator":"eq","value":"desktop"}],"group_by":"browser","kind":"breakdown","site":"my-site","time":"24h"}`,
-	"cronitor site query --site my-site --type error_groups --metric message,error_type,error_count,last_seen --time 24h":                 `{"aggregate":["message","error_type","error_count","last_seen"],"kind":"error_groups","site":"my-site","time":"24h"}`,
+	"cronitor site query --site my-site --type aggregation --metric session_count":                                                                                              `{"aggregate":["session_count"],"kind":"aggregation","site":"my-site","time":"24h"}`,
+	"cronitor site query --site my-site --type breakdown --metric web_vital_lcp_p50 --group-by country_code":                                                                    `{"aggregate":["web_vital_lcp_p50"],"group_by":"country_code","kind":"breakdown","site":"my-site","time":"24h"}`,
+	"cronitor site query --site my-site --type timeseries --metric session_count --bucket hour":                                                                                 `{"aggregate":["session_count"],"kind":"timeseries","site":"my-site","time":"24h","time_bucket":"hour"}`,
+	"cronitor site query --site my-site --type aggregation --metric session_count,web_vital_lcp_p50":                                                                            `{"aggregate":["session_count","web_vital_lcp_p50"],"kind":"aggregation","site":"my-site","time":"24h"}`,
+	"cronitor site query --site my-site --type breakdown --metric session_count --group-by country_code":                                                                        `{"aggregate":["session_count"],"group_by":"country_code","kind":"breakdown","site":"my-site","time":"24h"}`,
+	"cronitor site query --site my-site --type timeseries --metric pageview_count --bucket hour --time 7d":                                                                      `{"aggregate":["pageview_count"],"kind":"timeseries","site":"my-site","time":"7d","time_bucket":"hour"}`,
+	`cronitor site query --site my-site --type breakdown --metric web_vital_lcp_p50 --group-by browser --filter "device_type:eq:desktop"`:                                       `{"aggregate":["web_vital_lcp_p50"],"filters":[{"dimension":"device_type","operator":"eq","value":"desktop"}],"group_by":"browser","kind":"breakdown","site":"my-site","time":"24h"}`,
+	"cronitor site query --site my-site --type error_groups --metric message,error_type,error_count,last_seen --time 24h":                                                       `{"aggregate":["message","error_type","error_count","last_seen"],"kind":"error_groups","site":"my-site","time":"24h"}`,
+	"cronitor site query --site my-site --type funnel --step 'pageview:/app/' --step 'event:dashboard_opted_in'":                                                                `{"kind":"funnel","site":"my-site","steps":[{"event_name":"Pageview","filters":[{"dimension":"path","operator":"eq","value":"/app/"}]},{"event_name":"dashboard_opted_in"}],"time":"24h"}`,
+	"cronitor site query --site my-site --type funnel --time 7d --window 30m --step 'pageview:/pricing* as Viewed pricing' --step 'event:signup_completed as Signed up' --json": `{"kind":"funnel","site":"my-site","steps":[{"event_name":"Pageview","filters":[{"dimension":"path","operator":"startsWith","value":"/pricing"}],"label":"Viewed pricing"},{"event_name":"signup_completed","label":"Signed up"}],"time":"7d","window_seconds":1800}`,
 }
 
 func resetSiteQueryState() {
@@ -34,18 +36,22 @@ func resetSiteQueryState() {
 	sitePageSize = 0
 	siteFormat = ""
 	siteOutput = ""
+	siteQuerySteps = nil
 	verbose = false
 	viper.Set("CRONITOR_LOG", "")
 	for _, name := range []string{
 		"site", "type", "kind", "time", "start", "end", "metric", "aggregate",
 		"group-by", "filter", "order-by", "timezone", "bucket", "compare",
-		"environment", "filters-behavior", "search",
+		"environment", "filters-behavior", "search", "window", "json",
 	} {
 		flag := siteQueryCmd.Flags().Lookup(name)
 		if flag == nil {
 			continue
 		}
 		_ = flag.Value.Set(flag.DefValue)
+		flag.Changed = false
+	}
+	if flag := siteQueryCmd.Flags().Lookup("step"); flag != nil {
 		flag.Changed = false
 	}
 	for _, name := range []string{"page", "page-size", "format", "output"} {
@@ -153,10 +159,15 @@ func assertNoLegacySiteQueryKeys(t *testing.T, body string) {
 	if !ok {
 		t.Fatalf("body is not an object: %s", body)
 	}
-	if _, ok := obj["kind"].(string); !ok {
+	kind, ok := obj["kind"].(string)
+	if !ok {
 		t.Errorf("kind must be a string: %s", body)
 	}
-	if _, ok := obj["aggregate"].([]interface{}); !ok {
+	if kind == "funnel" {
+		if _, has := obj["aggregate"]; has {
+			t.Errorf("funnel body must not contain aggregate: %s", body)
+		}
+	} else if _, ok := obj["aggregate"].([]interface{}); !ok {
 		t.Errorf("aggregate must be an array: %s", body)
 	}
 	if groupBy, ok := obj["group_by"]; ok {

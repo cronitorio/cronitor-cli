@@ -65,7 +65,7 @@ func TestSiteQueryCommandFlags(t *testing.T) {
 	flags := []string{
 		"site", "type", "kind", "time", "start", "end", "metric", "aggregate",
 		"group-by", "filter", "order-by", "timezone", "bucket", "compare",
-		"environment", "filters-behavior", "search",
+		"environment", "filters-behavior", "search", "step", "window", "json",
 	}
 
 	for _, flag := range flags {

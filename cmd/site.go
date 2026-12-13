@@ -44,6 +44,9 @@ var (
 	siteQueryEnvironment     string
 	siteQueryFiltersBehavior string
 	siteQuerySearch          string
+	siteQuerySteps           []string
+	siteQueryWindow          string
+	siteQueryJSON            bool
 )
 
 var siteCmd = &cobra.Command{
@@ -66,6 +69,7 @@ Examples:
   cronitor site query --site my-site --type aggregation --metric session_count
   cronitor site query --site my-site --type breakdown --metric web_vital_lcp_p50 --group-by country_code
   cronitor site query --site my-site --type timeseries --metric session_count --bucket hour
+  cronitor site query --site my-site --type funnel --step 'pageview:/app/' --step 'event:dashboard_opted_in'
   cronitor site explain my-site --metric session_count --time 24h
   cronitor site exclude list my-site
   cronitor site exclude add my-site --dimension browser --value meta-webindexer --dry-run
@@ -353,6 +357,19 @@ Query kinds:
   timeseries      Metrics over time (--bucket is time_bucket)
   error_groups    Grouped JavaScript errors. Rows are the group key plus requested aggregates; with no --metric only group keys are returned
   search_options  Find dimension values. Pass --metric and --search (an empty --search is valid)
+  funnel          Multi-step conversion funnel (2-10 --step flags; defaults to table output, pass --json or --format json for raw JSON)
+
+Funnel steps:
+  Pass 2 to 10 --step flags in funnel order. Prefix is case-insensitive.
+    pageview                      Pageview event with no path filter
+    pageview:/app/                Pageview where path equals /app/ (eq)
+    pageview:/app/*               Pageview where path starts with /app/ (startsWith)
+    pageview:*/settings*          Pageview where path contains /settings (contains)
+    event:signup_completed        Custom event by name (colons allowed), no filters
+  Append " as <label>" to label a step, e.g. 'pageview:/app/ as Opened app'.
+  --window sets the conversion window as a duration (30m, 1h, 24h, 90s) or whole seconds
+  between 60 and 86400 (omitted by default; server defaults to 24h).
+  Funnel queries default to table output (other kinds default to JSON); pass --json or --format json for raw JSON.
 
 Aggregate names are whatever the server currently accepts. Names that are
 valid on the API today include session_count, pageview_count, and
@@ -379,9 +396,16 @@ Examples:
   cronitor site query --site my-site --type breakdown --metric session_count --group-by country_code
   cronitor site query --site my-site --type timeseries --metric pageview_count --bucket hour --time 7d
   cronitor site query --site my-site --type breakdown --metric web_vital_lcp_p50 --group-by browser --filter "device_type:eq:desktop"
-  cronitor site query --site my-site --type error_groups --metric message,error_type,error_count,last_seen --time 24h`,
+  cronitor site query --site my-site --type error_groups --metric message,error_type,error_count,last_seen --time 24h
+  cronitor site query --site my-site --type funnel --step 'pageview:/app/' --step 'event:dashboard_opted_in'
+  cronitor site query --site my-site --type funnel --time 7d --window 30m --step 'pageview:/pricing* as Viewed pricing' --step 'event:signup_completed as Signed up' --json`,
 	Run: func(cmd *cobra.Command, args []string) {
 		kind, err := siteQueryKindFromFlags(cmd)
+		if err != nil {
+			Error(err.Error())
+			os.Exit(1)
+		}
+		format, err := resolveSiteQueryFormat(kind, siteFormat, siteQueryJSON)
 		if err != nil {
 			Error(err.Error())
 			os.Exit(1)
@@ -396,6 +420,7 @@ Examples:
 			Site:            siteQuerySite,
 			Kind:            kind,
 			Metrics:         metrics,
+			MetricsSet:      cmd.Flags().Changed("metric") || cmd.Flags().Changed("aggregate"),
 			GroupBy:         siteQueryGroupBy,
 			Time:            siteQueryTime,
 			Start:           siteQueryStart,
@@ -411,6 +436,9 @@ Examples:
 			Compare:         siteQueryCompare,
 			Page:            sitePage,
 			PageSize:        sitePageSize,
+			Steps:           siteQuerySteps,
+			Window:          siteQueryWindow,
+			WindowSet:       cmd.Flags().Changed("window"),
 		})
 		if err != nil {
 			Error(err.Error())
@@ -434,8 +462,7 @@ Examples:
 			os.Exit(1)
 		}
 
-		// JSON is the default because the response shape depends on kind.
-		if siteFormat == "table" {
+		if format == "table" {
 			aggregates, _ := payload["aggregate"].([]string)
 			groupBy, _ := payload["group_by"].(string)
 			renderQueryTable(resp.Body, kind, aggregates, groupBy)
@@ -600,8 +627,8 @@ func init() {
 	// Query flags. --type/--metric stay as the flags agents already pass.
 	// --kind/--aggregate are the Sites API names for the same values.
 	siteQueryCmd.Flags().StringVar(&siteQuerySite, "site", "", "Site key (required)")
-	siteQueryCmd.Flags().StringVar(&siteQueryType, "type", "", "Query kind: aggregation, breakdown, timeseries, error_groups, search_options")
-	siteQueryCmd.Flags().StringVar(&siteQueryKind, "kind", "", "Alias for --type (Sites API field name)")
+	siteQueryCmd.Flags().StringVar(&siteQueryType, "type", "", "Query kind: aggregation, breakdown, timeseries, error_groups, search_options, funnel")
+	siteQueryCmd.Flags().StringVar(&siteQueryKind, "kind", "", "Alias for --type: aggregation, breakdown, timeseries, error_groups, search_options, funnel")
 	siteQueryCmd.Flags().StringVar(&siteQueryTime, "time", "24h", "Time range: 1h, 24h, today, 3d, 7d, 14d, 30d, 180d, 4w, mtd, 3m, 6m, 12m, 24m, ytd, custom")
 	siteQueryCmd.Flags().StringVar(&siteQueryStart, "start", "", "Custom range start (ISO 8601, with --time custom)")
 	siteQueryCmd.Flags().StringVar(&siteQueryEnd, "end", "", "Custom range end (ISO 8601, with --time custom)")
@@ -616,6 +643,9 @@ func init() {
 	siteQueryCmd.Flags().StringVar(&siteQueryEnvironment, "environment", "", "Environment key")
 	siteQueryCmd.Flags().StringVar(&siteQueryFiltersBehavior, "filters-behavior", "", "Combine filters: and, or")
 	siteQueryCmd.Flags().StringVar(&siteQuerySearch, "search", "", "Search term (search_options)")
+	siteQueryCmd.Flags().StringArrayVar(&siteQuerySteps, "step", nil, "Funnel step (repeatable, 2-10; e.g. pageview:/app/ or event:signup_completed)")
+	siteQueryCmd.Flags().StringVar(&siteQueryWindow, "window", "", "Funnel conversion window (duration like 30m, 1h, 24h, or seconds 60-86400)")
+	siteQueryCmd.Flags().BoolVar(&siteQueryJSON, "json", false, "Print the raw JSON response; same as --format json")
 
 	// Error subcommands
 	siteErrorsCmd.AddCommand(siteErrorListCmd)
@@ -657,6 +687,7 @@ type siteQueryInput struct {
 	Site            string
 	Kind            string
 	Metrics         string
+	MetricsSet      bool
 	GroupBy         string
 	Time            string
 	Start           string
@@ -672,6 +703,9 @@ type siteQueryInput struct {
 	Compare         bool
 	Page            int
 	PageSize        int
+	Steps           []string
+	Window          string
+	WindowSet       bool
 }
 
 func siteQueryKindFromFlags(cmd *cobra.Command) (string, error) {
@@ -685,7 +719,7 @@ func siteQueryKindFromFlags(cmd *cobra.Command) (string, error) {
 	case typeSet:
 		return siteQueryType, nil
 	default:
-		return "", fmt.Errorf("--type is required (aggregation, breakdown, timeseries, error_groups, search_options); --kind is an alias")
+		return "", fmt.Errorf("--type is required (aggregation, breakdown, timeseries, error_groups, search_options, funnel); --kind is an alias")
 	}
 }
 
@@ -709,40 +743,62 @@ func buildSiteQueryPayload(in siteQueryInput) (map[string]interface{}, error) {
 	}
 	kind := strings.TrimSpace(in.Kind)
 	if kind == "" {
-		return nil, fmt.Errorf("--type is required (aggregation, breakdown, timeseries, error_groups, search_options); --kind is an alias")
+		return nil, fmt.Errorf("--type is required (aggregation, breakdown, timeseries, error_groups, search_options, funnel); --kind is an alias")
 	}
 
-	groupBy, err := singleSiteGroupBy(in.GroupBy)
-	if err != nil {
-		return nil, err
-	}
-	if kind == "breakdown" && groupBy == "" {
-		return nil, fmt.Errorf("--group-by is required when kind is breakdown (one dimension, for example country_code)")
-	}
-
-	// aggregate is required by the serializer. An omitted --metric is an empty
-	// list rather than a missing field. Names are forwarded as given; this
-	// client does not keep a closed list of aggregate values.
-	aggregate := []string{}
-	if strings.TrimSpace(in.Metrics) != "" {
-		aggregate = splitAndTrimSite(in.Metrics)
-	}
-	if kind == "search_options" {
-		// RUMSearchOptionsQuery accepts search="" (the flag must be present).
-		// It still requires at least one search field in aggregate.
-		if !in.SearchSet {
-			return nil, fmt.Errorf("--search is required when kind is search_options")
-		}
-		if len(aggregate) == 0 {
-			return nil, fmt.Errorf("--metric is required when kind is search_options (one or more search fields)")
-		}
+	if kind != "funnel" && (len(in.Steps) > 0 || in.WindowSet || strings.TrimSpace(in.Window) != "") {
+		return nil, fmt.Errorf("--step and --window are only valid with --type funnel")
 	}
 
 	payload := map[string]interface{}{
-		"site":      site,
-		"kind":      kind,
-		"aggregate": aggregate,
+		"site": site,
+		"kind": kind,
 	}
+
+	if kind == "funnel" {
+		if err := applyFunnelQueryPayload(in, payload); err != nil {
+			return nil, err
+		}
+	} else {
+		groupBy, err := singleSiteGroupBy(in.GroupBy)
+		if err != nil {
+			return nil, err
+		}
+		if kind == "breakdown" && groupBy == "" {
+			return nil, fmt.Errorf("--group-by is required when kind is breakdown (one dimension, for example country_code)")
+		}
+
+		// aggregate is required by the serializer. An omitted --metric is an empty
+		// list rather than a missing field. Names are forwarded as given; this
+		// client does not keep a closed list of aggregate values.
+		aggregate := []string{}
+		if strings.TrimSpace(in.Metrics) != "" {
+			aggregate = splitAndTrimSite(in.Metrics)
+		}
+		if kind == "search_options" {
+			// RUMSearchOptionsQuery accepts search="" (the flag must be present).
+			// It still requires at least one search field in aggregate.
+			if !in.SearchSet {
+				return nil, fmt.Errorf("--search is required when kind is search_options")
+			}
+			if len(aggregate) == 0 {
+				return nil, fmt.Errorf("--metric is required when kind is search_options (one or more search fields)")
+			}
+		}
+		payload["aggregate"] = aggregate
+		if groupBy != "" {
+			payload["group_by"] = groupBy
+		}
+		if strings.TrimSpace(in.OrderBy) != "" {
+			payload["order_by"] = splitAndTrimSite(in.OrderBy)
+		}
+		if in.SearchSet {
+			// Include "" when the flag was passed. The server treats that as a
+			// search, distinct from omitting the field.
+			payload["search"] = strings.TrimSpace(in.Search)
+		}
+	}
+
 	timeRange := strings.TrimSpace(in.Time)
 	if timeRange == "custom" && (strings.TrimSpace(in.Start) == "" || strings.TrimSpace(in.End) == "") {
 		return nil, fmt.Errorf("--start and --end are required when --time is custom")
@@ -762,9 +818,6 @@ func buildSiteQueryPayload(in siteQueryInput) (map[string]interface{}, error) {
 	if v := strings.TrimSpace(in.Bucket); v != "" {
 		payload["time_bucket"] = v
 	}
-	if groupBy != "" {
-		payload["group_by"] = groupBy
-	}
 	if strings.TrimSpace(in.Filters) != "" {
 		filters, err := parseFilters(in.Filters)
 		if err != nil {
@@ -774,9 +827,6 @@ func buildSiteQueryPayload(in siteQueryInput) (map[string]interface{}, error) {
 			payload["filters"] = filters
 		}
 	}
-	if strings.TrimSpace(in.OrderBy) != "" {
-		payload["order_by"] = splitAndTrimSite(in.OrderBy)
-	}
 	if in.Compare {
 		payload["compare"] = "previous_time_range"
 	}
@@ -785,11 +835,6 @@ func buildSiteQueryPayload(in siteQueryInput) (map[string]interface{}, error) {
 	}
 	if v := strings.TrimSpace(in.FiltersBehavior); v != "" {
 		payload["filters_behavior"] = v
-	}
-	if in.SearchSet {
-		// Include "" when the flag was passed. The server treats that as a
-		// search, distinct from omitting the field.
-		payload["search"] = strings.TrimSpace(in.Search)
 	}
 	if in.Page > 1 {
 		payload["page"] = in.Page
@@ -848,6 +893,8 @@ func renderQueryTable(body []byte, queryType string, aggregates []string, groupB
 		renderTimeseriesTable(result)
 	case "error_groups":
 		renderErrorGroupsTable(result, aggregates)
+	case "funnel":
+		renderFunnelTable(result)
 	case "explain":
 		renderExplainTable(strings.TrimSpace(siteQuerySite), body)
 	default:
