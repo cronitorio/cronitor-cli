@@ -235,10 +235,10 @@ func withClearedAuthKitURL(t *testing.T) {
 	t.Setenv("CRONITOR_WORKOS_AUTHKIT_URL", "")
 }
 
-func TestWorkOSAuthKitURL_DefaultIsAuthCronitor(t *testing.T) {
+func TestWorkOSAuthKitURL_DefaultIsAuthMonitor(t *testing.T) {
 	withClearedAuthKitURL(t)
 
-	const want = "https://auth.cronitor.io"
+	const want = "https://auth.monitor.io"
 	if lib.DefaultWorkOSAuthKitURL != want {
 		t.Errorf("DefaultWorkOSAuthKitURL = %q, want %q", lib.DefaultWorkOSAuthKitURL, want)
 	}
@@ -298,7 +298,7 @@ func TestWorkOSAuthKitURL_OverrideAndEnvPrecedence(t *testing.T) {
 
 	lib.WorkOSAuthKitURLOverride = ""
 	t.Setenv("CRONITOR_WORKOS_AUTHKIT_URL", "")
-	if got := lib.WorkOSAuthKitURL(); got != "https://auth.cronitor.io" {
+	if got := lib.WorkOSAuthKitURL(); got != "https://auth.monitor.io" {
 		t.Errorf("cleared override/env must fall back to AuthKit default: got %q", got)
 	}
 }

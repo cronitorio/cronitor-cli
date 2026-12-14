@@ -13,7 +13,7 @@ import (
 // Public WorkOS Connect application defaults.
 const (
 	DefaultWorkOSClientID   = "client_01M2S35Z13KFG88QDXA7W8A41K"
-	DefaultWorkOSAuthKitURL = "https://auth.cronitor.io"
+	DefaultWorkOSAuthKitURL = "https://auth.monitor.io"
 
 	envWorkOSClientID   = "CRONITOR_WORKOS_CLIENT_ID"
 	envWorkOSAuthKitURL = "CRONITOR_WORKOS_AUTHKIT_URL"
@@ -121,7 +121,7 @@ func parseOrganization(raw json.RawMessage) string {
 }
 
 // WorkOSAuthKitURL is the public AuthKit Connect issuer (no trailing slash).
-// The production default is the AuthKit custom domain https://auth.cronitor.io.
+// The production default is the AuthKit custom domain https://auth.monitor.io.
 func WorkOSAuthKitURL() string {
 	if WorkOSAuthKitURLOverride != "" {
 		return strings.TrimRight(WorkOSAuthKitURLOverride, "/")
