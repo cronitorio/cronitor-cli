@@ -6,7 +6,7 @@ on:
 jobs:
   windows-tests:
     name: Run Windows tests
-    runs-on: windows-latest
+    runs-on: runs-on=${{ github.run_id }}/image=windows25-full-x64/family=m8i
     steps:
       - name: Checkout Code
         uses: actions/checkout@v7
@@ -59,7 +59,7 @@ jobs:
 
   linux-tests:
     name: Run Linux tests
-    runs-on: ubuntu-latest
+    runs-on: runs-on=${{ github.run_id }}/runner=2cpu-linux-x64
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
@@ -112,7 +112,7 @@ jobs:
   # Stable Go compile and unit tests only. BATS uses the live API.
   go-stable:
     name: Run stable Go tests
-    runs-on: ubuntu-latest
+    runs-on: runs-on=${{ github.run_id }}/runner=2cpu-linux-x64
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
@@ -132,7 +132,7 @@ jobs:
   # secrets; the CLI jobs above need no Node.
   dashboard:
     name: Build and smoke-test the dashboard
-    runs-on: ubuntu-latest
+    runs-on: runs-on=${{ github.run_id }}/runner=2cpu-linux-x64
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
