@@ -19,7 +19,7 @@ jobs:
   build-binaries:
     name: Create build assets
     if: startsWith(github.ref, 'refs/tags/')
-    runs-on: ubuntu-latest
+    runs-on: runs-on=${{ github.run_id }}/runner=2cpu-linux-x64
     strategy:
       max-parallel: 2
       matrix:
@@ -75,7 +75,7 @@ jobs:
   build-web:
     name: Build dashboard frontend
     if: startsWith(github.ref, 'refs/tags/')
-    runs-on: ubuntu-latest
+    runs-on: runs-on=${{ github.run_id }}/runner=2cpu-linux-x64
     steps:
       - uses: actions/checkout@v4
 
@@ -102,7 +102,7 @@ jobs:
   build-dashboard:
     name: Create dashboard assets
     needs: [build-web]
-    runs-on: ubuntu-latest
+    runs-on: runs-on=${{ github.run_id }}/runner=2cpu-linux-x64
     strategy:
       max-parallel: 2
       matrix:
@@ -157,7 +157,7 @@ jobs:
   #   TRUSTED_SIGNING_PROFILE    certificate profile name
   sign-windows:
     name: Sign Windows binary
-    runs-on: ubuntu-latest
+    runs-on: runs-on=${{ github.run_id }}/runner=2cpu-linux-x64
     needs: [build-binaries]
     environment: release-signing
     permissions:
@@ -209,7 +209,7 @@ jobs:
 
   publish:
     name: Publish complete release
-    runs-on: ubuntu-latest
+    runs-on: runs-on=${{ github.run_id }}/runner=2cpu-linux-x64
     needs: [build-binaries, build-dashboard, sign-windows]
     permissions:
       contents: write
